@@ -2,11 +2,12 @@
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageFont
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from spellchecker import SpellChecker
 
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
@@ -51,9 +52,22 @@ def _init_db(conn: sqlite3.Connection) -> None:
 
 
 class CustomDictEntry(BaseModel):
-    """A single word entry in a custom dictionary JSON file."""
+    """自定义词条：中释可为字符串或多条释义，空值沿用旧版占位。"""
 
     meaning: str = Field(alias="中释", default="")
+
+    @field_validator("meaning", mode="before")
+    @classmethod
+    def _join_meanings(cls, value):
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value.strip()
+        if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+            if not value or any(not isinstance(s, str) or not s.strip() for s in value):
+                raise ValueError("中释数组必须非空，且每个元素都是非空字符串")
+            return "；".join(dict.fromkeys(s.strip() for s in value))
+        raise ValueError("中释必须是字符串或字符串数组")
 
 
 def _sync_custom_dicts(conn: sqlite3.Connection) -> None:
@@ -200,5 +214,3 @@ def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
     """从打包字体目录加载 TTF 字体。"""
     font_path = fonts_dir / name
     return ImageFont.truetype(str(font_path), size, encoding="utf-8")
-
-
