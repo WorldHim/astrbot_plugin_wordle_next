@@ -3,56 +3,96 @@
         "description": "普通局超时时间（秒）",
         "hint": "非每日模式下无操作自动结束的秒数",
         "type": "int",
-        "slider": {"min": 5, "max": 1800, "step": 5},
+        "slider": {
+            "min": 5,
+            "max": 1800,
+            "step": 5
+        },
         "default": 300
     },
     "default_length": {
         "description": "启用单词长度（可多选）",
         "hint": "不带 -l 参数开局时，从勾选且当前词典有可作答案词的长度中等概率随机；经典、每日挑战与 Absurdle 都生效。每个长度还须不超过最大长度（Absurdle 至少需要 2 个候选）。显式使用 -l 可临时指定其它允许长度。",
         "type": "list",
-        "options": [3, 4, 5, 6, 7, 8, 9, 10],
-        "labels": ["3", "4", "5", "6", "7", "8", "9", "10"],
-        "default": [5]
+        "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+        ],
+        "labels": [
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10"
+        ],
+        "default": [
+            5
+        ]
     },
     "max_length": {
         "description": "单词最大长度",
         "hint": "开局时允许设定的单词长度上限",
         "type": "int",
-        "slider": {"min": 6, "max": 10, "step": 1},
+        "slider": {
+            "min": 6,
+            "max": 10,
+            "step": 1
+        },
         "default": 8
     },
     "default_dict": {
         "description": "启用词典（可多选）",
-        "hint": "从下拉列表选择要启用的词典。选中的词典同时限定 /wordle 默认对局、每日挑战和 Absurdle 的答案池；未启用的词典仍可用 /wordle -d 单独开局。通过「词典管理」页面成功上传后，新词典会出现在此下拉列表；如本页已打开，请刷新配置页。",
+        "hint": "仓库不再内置词典。先在「词典管理」页面从 ECDICT 外置词典专用 Release 下载（或手动上传）词典，再从下拉列表选择要启用的词典。选中的词典同时限定 /wordle 默认对局、每日挑战和 Absurdle 的答案池；未启用的词典仍可用 /wordle -d 单独开局。下载成功后日志与页面会刷新列表；如本页已打开，请刷新配置页。",
         "type": "list",
-        "options": ["CET4", "CET6", "GMAT", "GRE", "IELTS", "SAT", "TOEFL", "专八", "专四", "考研"],
-        "labels": ["CET4", "CET6", "GMAT", "GRE", "IELTS", "SAT", "TOEFL", "专八", "专四", "考研"],
-        "default": ["CET4"]
+        "options": [],
+        "labels": [],
+        "default": []
     },
     "daily_reset_hour": {
         "description": "每日挑战重置时间（北京时间 0~23 点）",
         "hint": "每天北京时间该时刻刷新每日挑战，4 表示凌晨 4:00 刷新",
         "type": "int",
-        "slider": {"min": 0, "max": 23, "step": 1},
+        "slider": {
+            "min": 0,
+            "max": 23,
+            "step": 1
+        },
         "default": 4
     },
     "wordcloud_max_words": {
         "description": "词云最大单词数",
         "hint": "生成词云时展示的单词数量上限",
         "type": "int",
-        "slider": {"min": 10, "max": 200, "step": 10},
+        "slider": {
+            "min": 10,
+            "max": 200,
+            "step": 10
+        },
         "default": 50
     },
     "hint_forced_ratio": {
         "description": "半程援助触发阈值",
         "hint": "已猜次数/总次数超过该比例且未命中任何字母时，随机亮出一个正确字母",
         "type": "float",
-        "slider": {"min": 0.1, "max": 1.0, "step": 0.1},
+        "slider": {
+            "min": 0.1,
+            "max": 1.0,
+            "step": 0.1
+        },
         "default": 0.5
     },
     "color_scheme": {
         "description": "配色方案",
-        "hint": "三种模式各一行三个颜色（空格分隔）：正确 包含 错误。边框随错误色，背景/文字锁定默认白",
+        "hint": "三种模式各一行三个颜色（空格分隔）：正确 包含 错误；圆角半径为方块短边的 0%~50%，默认 20%。边框随错误色，背景/文字锁定默认白",
         "type": "object",
         "items": {
             "normal": {
@@ -69,6 +109,16 @@
                 "description": "Absurdle 模式（正确 包含 错误）",
                 "type": "string",
                 "default": "#6D54BE #E8A34A #646464"
+            },
+            "corner_radius_ratio": {
+                "description": "圆角半径比例（0~0.5）",
+                "type": "float",
+                "slider": {
+                    "min": 0.0,
+                    "max": 0.5,
+                    "step": 0.05
+                },
+                "default": 0.2
             }
         }
     }

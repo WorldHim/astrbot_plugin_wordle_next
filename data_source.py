@@ -1,11 +1,15 @@
 """Wordle 数据层：词典、校验与取词。"""
 
+import hashlib
 import json
-import re
 import os
+import re
 import sqlite3
 import tempfile
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Iterable, Sequence
 from io import BytesIO
 from pathlib import Path
@@ -19,16 +23,38 @@ from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
 data_dir = Path(__file__).resolve().parent / "resources"
 fonts_dir = data_dir / "fonts"
-words_dir = data_dir / "words"  # 内建词典打包资源
-_DB_PATH = words_dir / "wordle.db"  # 内建词典落库文件
 
 
 def _get_data_dir() -> Path:
-    """用户插件数据根目录（自定义词典、统计、词云都落在这里）。"""
+    """用户插件数据根目录（自定义词典、统计、词云、运行时数据库都落在这里）。"""
     return Path(get_astrbot_plugin_data_path()) / "wordle_data"
 
 
+words_dir = _get_data_dir()
+_DB_PATH = words_dir / "wordle.db"  # 运行时自建 SQLite，不再内置词条
 _CUSTOM_DIR = _get_data_dir() / "custom_dict"
+
+# 外置 ECDICT 词典只通过专用 GitHub Release（dict-assets）附件发布。
+DICT_RELEASE_TAG = "dict-assets"
+DICTIONARY_NAMES: tuple[str, ...] = (
+    "zk", "gk", "ky", "cet4", "cet6", "toefl", "ielts", "gre",
+)
+DICTIONARY_TITLES: dict[str, str] = {
+    "zk": "中考核心词汇（ECDICT zk 标签）",
+    "gk": "高考词汇（ECDICT gk 标签）",
+    "ky": "考研词汇（ECDICT ky 标签）",
+    "cet4": "大学英语四级（ECDICT cet4 标签）",
+    "cet6": "大学英语六级（ECDICT cet6 标签）",
+    "toefl": "托福词汇（ECDICT toefl 标签）",
+    "ielts": "雅思词汇（ECDICT ielts 标签）",
+    "gre": "GRE 词汇（ECDICT gre 标签）",
+}
+DEFAULT_REPO = "WorldHim/astrbot_plugin_wordle_next"
+DEFAULT_MANIFEST_URL = (
+    f"https://github.com/{DEFAULT_REPO}/releases/download/{DICT_RELEASE_TAG}/manifest.json"
+)
+MAX_MANIFEST_BYTES = 512 * 1024
+DOWNLOAD_TIMEOUT = 15
 
 _spell: SpellChecker | None = None
 
@@ -98,17 +124,16 @@ class DictionaryValidationError(ValueError):
 
 # 上传入口只接受有限的 JSON 文本，避免把任意大文件解入内存。
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = MAX_UPLOAD_BYTES
 
 
 def validate_custom_dict_name(dict_name: str, *, reserved: set[str] | None = None) -> str:
-    """词典名由文件名 stem 得出；只允许 ASCII 字母数字且不与内置词典重名。"""
+    """词典名由文件名 stem 得出；只允许 ASCII 字母数字。"""
     if not isinstance(dict_name, str) or not re.fullmatch(r"[A-Za-z0-9]+", dict_name):
         raise DictionaryValidationError("文件名只能包含英文字母和数字，扩展名须为 .json")
-    if reserved is None:
-        with _get_conn() as conn:
-            reserved = {r[0] for r in conn.execute("SELECT DISTINCT dict_name FROM words")}
-    if dict_name.casefold() in {name.casefold() for name in reserved}:
-        raise DictionaryValidationError("与内置词典同名，请使用其它文件名")
+    if reserved:
+        if dict_name.casefold() in {name.casefold() for name in reserved}:
+            raise DictionaryValidationError("与当前词典重名，请使用其它文件名")
     return dict_name
 
 
@@ -167,16 +192,21 @@ def _parse_custom_dict(dict_name: str, path: Path) -> list[tuple[str, str, str, 
 def _sync_custom_dicts(conn: sqlite3.Connection) -> list[str]:
     """选读并整体替换自定义词库；坏文件只记录原因并跳过。"""
     _CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
+    # 仓库不再内置词典：确保空 words 表存在，并清理旧版本遗留的随附词条。
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS words (dict_name TEXT NOT NULL, word TEXT NOT NULL, meaning TEXT, length INTEGER NOT NULL)"
+    )
+    with conn:
+        conn.execute("DELETE FROM words")
+        conn.execute("DELETE FROM custom_words")
     valid: dict[str, list[tuple[str, str, str, int, int]]] = {}
-    reserved = {r[0].casefold() for r in conn.execute("SELECT DISTINCT dict_name FROM words")}
     for f in sorted(_CUSTOM_DIR.glob("*.json")):
         dict_name = f.stem
         try:
-            if dict_name.casefold() in reserved:
-                raise DictionaryValidationError("与内置词典同名，请使用其它文件名")
             valid[dict_name] = _parse_custom_dict(dict_name, f)
         except Exception as exc:  # 单份文件失败不能阻塞启动或其它词典
             logger.warning("Wordle 自定义词典 %s 无效，已跳过：%s", f.name, exc)
+        # 大小写不敏感文件系统上同一词典只保留一个规范文件，后出现的覆盖前值。
     with conn:
         conn.execute("DELETE FROM custom_words")
         for rows in valid.values():
@@ -216,11 +246,10 @@ def refresh_custom_dicts() -> list[str]:
 
 
 def _get_dic_list() -> list[str]:
-    """查内建与自定义表里出现过的全部词典名（去重排序）。"""
+    """查已加载的全部外置/自定义词典名（去重排序；无内置词典）。"""
     with _get_conn_with_sync() as conn:
         rows = conn.execute(
-            "SELECT DISTINCT dict_name FROM words "
-            "UNION SELECT DISTINCT dict_name FROM custom_words ORDER BY dict_name"
+            "SELECT DISTINCT dict_name FROM custom_words ORDER BY dict_name"
         ).fetchall()
     return [r["dict_name"] for r in rows]
 
@@ -249,21 +278,13 @@ def custom_dict_filename(filename: str) -> str:
 
 
 def get_dictionary_catalog() -> list[dict]:
-    """供 WebUI 展示的已加载词典清单（有效文件 + 内置词典），不含路径。"""
+    """供 WebUI 展示的已加载词典清单（全部为外置/自定义词典）。"""
     catalog: list[dict] = []
     with _get_conn() as conn:
-        builtins = conn.execute(
-            "SELECT dict_name, COUNT(*) AS entries FROM words GROUP BY dict_name ORDER BY dict_name"
-        ).fetchall()
         custom = conn.execute(
             "SELECT dict_name, COUNT(*) AS entries, SUM(CASE WHEN answerable = 1 THEN 1 ELSE 0 END) AS answers "
             "FROM custom_words GROUP BY dict_name ORDER BY dict_name"
         ).fetchall()
-    for row in builtins:
-        catalog.append({
-            "name": row["dict_name"], "builtin": True, "entries": row["entries"],
-            "answerable": row["entries"], "guess_only": 0,
-        })
     for row in custom:
         entries = row["entries"]
         answers = int(row["answers"] or 0)
@@ -312,7 +333,7 @@ def save_custom_dict(filename: str, raw: bytes) -> dict:
             saved = True
             refresh_custom_dicts()
             # refresh 不抛异常也可能因保存前出现大小写冲突等把新文件当作无效跳过。
-            catalog = {item["name"] for item in get_dictionary_catalog() if not item["builtin"]}
+            catalog = {item["name"] for item in get_dictionary_catalog()}
             if name not in catalog:
                 raise DictionaryValidationError("词典保存后未能载入，请检查文件内容与插件日志")
         except Exception:
@@ -367,29 +388,29 @@ def is_valid_guess(word: str, dic_name: str | Sequence[str] | None = None) -> bo
     if names == []:
         return False
     db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
-    params = [word, *(names or ()), word, *(names or ())]
+    params = [word, *(names or ())]
     with _get_conn() as conn:
         row = conn.execute(
-            f"SELECT 1 FROM words WHERE LOWER(word)=?{db_filter} "
-            f"UNION SELECT 1 FROM custom_words WHERE LOWER(word)=?{db_filter} LIMIT 1",
+            f"SELECT 1 FROM custom_words WHERE LOWER(word)=?{db_filter} LIMIT 1",
             params,
         ).fetchone()
     return row is not None
 
 
-def random_word(dic_name: str | Sequence[str] = "CET4", word_length: int = 5) -> tuple[str, str]:
-    """从指定词典或词典集合中没有按答案被屏蔽的词里随机取词，按小写去重。"""
+def random_word(dic_name: str | Sequence[str] | None = None, word_length: int = 5) -> tuple[str, str]:
+    """从已安装词典或指定词典集合中随机取作答案词，按小写去重；空集合明确提示。"""
     names = _scope_names(dic_name)
     if names == []:
-        raise ValueError("未选择可用词典，请在插件配置中至少选择一个词典")
+        raise ValueError("未选择可用词典，请在 WebUI「词典管理」下载并启用词典")
+    if not get_dic_list():
+        raise ValueError("尚未安装任何词典，请在 WebUI「词典管理」下载并启用词典")
     db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
-    params = [word_length, *(names or ()), word_length, *(names or ())]
+    params = [word_length, *(names or ())]
     with _get_conn() as conn:
         row = conn.execute(
             "SELECT word, meaning FROM ("
-            f"SELECT word, meaning FROM words WHERE length=?{db_filter} "
-            "UNION ALL "
-            f"SELECT word, meaning FROM custom_words WHERE length=? AND answerable=1{db_filter}"
+            "SELECT word, meaning FROM custom_words WHERE length=? AND answerable=1"
+            f"{db_filter}"
             ") GROUP BY LOWER(word) ORDER BY RANDOM() LIMIT 1",
             params,
         ).fetchone()
@@ -416,11 +437,10 @@ def words_of_length(
     if names == []:
         return []
     db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
-    params = [word_length, *(names or ()), word_length, *(names or ())]
+    params = [word_length, *(names or ())]
     with _get_conn() as conn:
         rows = conn.execute(
-            "SELECT DISTINCT LOWER(word) FROM words WHERE length=? "
-            f"{db_filter} UNION SELECT DISTINCT LOWER(word) FROM custom_words "
+            "SELECT DISTINCT LOWER(word) FROM custom_words "
             f"WHERE length=? AND answerable=1{db_filter}",
             params,
         ).fetchall()
@@ -434,16 +454,14 @@ def meaning_of(word: str, dic_name: str | Sequence[str] | None = None) -> str:
         return ""
     db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
     with _get_conn() as conn:
-        for table in ("words", "custom_words"):
-            answerable_clause = "AND answerable=1 " if table == "custom_words" else ""
-            params = [word.lower(), *(names or ())]
-            row = conn.execute(
-                f"SELECT meaning FROM {table} WHERE LOWER(word)=? "
-                f"AND meaning IS NOT NULL AND meaning!='' {answerable_clause}{db_filter} LIMIT 1",
-                params,
-            ).fetchone()
-            if row:
-                return row["meaning"]
+        params = [word.lower(), *(names or ())]
+        row = conn.execute(
+            "SELECT meaning FROM custom_words WHERE LOWER(word)=? "
+            f"AND meaning IS NOT NULL AND meaning!='' AND answerable=1{db_filter} LIMIT 1",
+            params,
+        ).fetchone()
+        if row:
+            return row["meaning"]
     return ""
 
 
@@ -453,14 +471,14 @@ def random_word_all(
     """从指定词典集合（或全部词典）随机选一个长度区间内的答案词。"""
     names = _scope_names(dic_name)
     if names == []:
-        raise ValueError("未选择可用词典，请在插件配置中至少选择一个词典")
+        raise ValueError("未选择可用词典，请在 WebUI「词典管理」下载并启用词典")
+    if not get_dic_list():
+        raise ValueError("尚未安装任何词典，请在 WebUI「词典管理」下载并启用词典")
     db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
-    params = [min_len, max_len, *(names or ()), min_len, max_len, *(names or ())]
+    params = [min_len, max_len, *(names or ())]
     with _get_conn() as conn:
         row = conn.execute(
             "SELECT word, meaning FROM ("
-            f"SELECT word, meaning FROM words WHERE length BETWEEN ? AND ?{db_filter} "
-            "UNION ALL "
             "SELECT word, meaning FROM custom_words WHERE length BETWEEN ? AND ? "
             f"AND answerable=1{db_filter}"
             ") GROUP BY LOWER(word) ORDER BY RANDOM() LIMIT 1",
@@ -476,3 +494,166 @@ def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
     """从打包字体目录加载 TTF 字体。"""
     font_path = fonts_dir / name
     return ImageFont.truetype(str(font_path), size, encoding="utf-8")
+
+class DictionaryCatalogError(ValueError):
+    """无法读取或解析外置词典清单；消息可安全展示给用户。"""
+
+
+def manifest_url() -> str:
+    """清单地址：允许测试通过环境变量或 monkeypatch 覆盖。"""
+    return os.environ.get("WORDLE_DICT_MANIFEST_URL", DEFAULT_MANIFEST_URL)
+
+
+_TRUSTED_DOWNLOAD_HOSTS = frozenset({
+    "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+    "raw.githubusercontent.com", "127.0.0.1", "localhost",
+})
+
+
+def _check_download_url(url: str, what: str) -> None:
+    """只接受 HTTPS 且主机在白名单内的地址（含重定向后的地址）。"""
+    parsed = urllib.parse.urlparse(url)
+    target = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not target:
+        raise DictionaryCatalogError(f"{what}地址无效：仅支持 HTTPS 下载")
+    if target not in _TRUSTED_DOWNLOAD_HOSTS and not target.endswith(".githubusercontent.com"):
+        raise DictionaryCatalogError(f"{what}地址不受信任：{parsed.netloc}")
+
+
+class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_download_url(newurl, "重定向")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_DOWNLOAD_OPENER = urllib.request.build_opener(_TrustedRedirectHandler)
+
+
+def _download_bytes(url: str, *, max_bytes: int, what: str) -> bytes:
+    """下载受限大小的外部资源；HTTPS、白名单主机、有超时且限制大小。"""
+    _check_download_url(url, what)
+    req = urllib.request.Request(url, headers={"User-Agent": "astrbot-plugin-wordle-next/3"})
+    try:
+        with _DOWNLOAD_OPENER.open(req, timeout=DOWNLOAD_TIMEOUT) as resp:
+            status = getattr(resp, "status", 200)
+            if status >= 400:
+                raise DictionaryCatalogError(f"下载{what}失败（HTTP {status}）")
+            data = resp.read(max_bytes + 1)
+    except DictionaryCatalogError:
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise DictionaryCatalogError(f"下载{what}失败：{reason}") from exc
+    if len(data) > max_bytes:
+        raise DictionaryCatalogError(f"{what}超过大小上限 {max_bytes // 1024} KB")
+    return data
+
+
+def _parse_manifest(raw: bytes) -> dict:
+    try:
+        text = raw.decode("utf-8")
+        data = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DictionaryCatalogError(f"词典清单不是有效 UTF-8 JSON：{exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("dicts"), list):
+        raise DictionaryCatalogError("词典清单格式无效：缺少 dicts 数组")
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for item in data["dicts"]:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or name.lower() not in DICTIONARY_NAMES or name.lower() in seen:
+            continue
+        name = name.lower()
+        filename = item.get("filename")
+        if filename != f"{name}.json":
+            continue
+        sha = item.get("sha256")
+        url = item.get("download_url")
+        size = item.get("size")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+            continue
+        if not isinstance(url, str) or not url.startswith("https://"):
+            continue
+        if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_DOWNLOAD_BYTES:
+            continue
+        entries.append({
+            "name": name,
+            "title": str(item.get("title") or DICTIONARY_TITLES.get(name, name)),
+            "filename": filename,
+            "entries": int(item.get("entries") or 0),
+            "answerable": int(item.get("answerable") or 0),
+            "guess_only": int(item.get("guess_only") or 0),
+            "size": size,
+            "sha256": sha.lower(),
+            "download_url": url,
+        })
+        seen.add(name)
+    if not entries:
+        raise DictionaryCatalogError("词典清单中没有可用的受支持词典")
+    data = dict(data)
+    data["dicts"] = entries
+    return data
+
+
+def fetch_dictionary_manifest() -> dict:
+    """读取专用 Release 的 manifest；离线/非法输出转为可读错误。"""
+    raw = _download_bytes(manifest_url(), max_bytes=MAX_MANIFEST_BYTES, what="词典清单")
+    return _parse_manifest(raw)
+
+
+def dictionary_catalog_status() -> dict:
+    """返回可下载词典清单并附带本地安装状态。"""
+    manifest = fetch_dictionary_manifest()
+    installed = {item["name"]: item for item in get_dictionary_catalog()}
+    items = []
+    for entry in manifest["dicts"]:
+        item = dict(entry)
+        local = installed.get(item["name"])
+        if local:
+            file_path = (_CUSTOM_DIR / f"{item['name']}.json").resolve()
+            try:
+                current_sha = hashlib.sha256(file_path.read_bytes()).hexdigest()
+            except OSError:
+                current_sha = ""
+            item["installed"] = True
+            item["installed_sha256"] = current_sha
+            item["update_available"] = current_sha != item["sha256"]
+            item["installed_entries"] = local["entries"]
+            item["installed_answerable"] = local["answerable"]
+        else:
+            item["installed"] = False
+            item["update_available"] = False
+        items.append(item)
+    return {
+        "release": manifest.get("release", DICT_RELEASE_TAG),
+        "generated_at": manifest.get("generated_at", ""),
+        "source": manifest.get("source", {}),
+        "dicts": items,
+    }
+
+
+class DictionaryDownloadError(ValueError):
+    """下载/校验/安装词典失败；保留原文件，消息可展示。"""
+
+
+def download_catalog_dictionary(name: str) -> dict:
+    """按清单下载指定词典：校验大小与 SHA256 后复用原子保存与缓存刷新。"""
+    if not isinstance(name, str) or name.lower() not in DICTIONARY_NAMES:
+        raise DictionaryDownloadError("词典名不在可下载清单中")
+    manifest = fetch_dictionary_manifest()
+    item = next((d for d in manifest["dicts"] if d["name"] == name.lower()), None)
+    if item is None:
+        raise DictionaryDownloadError(f"词典清单中不存在「{name}」")
+    payload = _download_bytes(item["download_url"], max_bytes=MAX_DOWNLOAD_BYTES, what="词典")
+    if len(payload) != item["size"]:
+        raise DictionaryDownloadError("下载词典大小与清单不一致，已取消安装")
+    if hashlib.sha256(payload).hexdigest() != item["sha256"]:
+        raise DictionaryDownloadError("下载词典 SHA256 校验失败，已取消安装")
+    with _CUSTOM_LOCK:
+        result = save_custom_dict(item["filename"], payload)
+    result["sha256"] = item["sha256"]
+    result["size"] = len(payload)
+    result["updated"] = result.pop("replaced")
+    return result

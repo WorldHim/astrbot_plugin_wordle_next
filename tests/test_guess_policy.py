@@ -69,11 +69,11 @@ def test_daily_and_absurdle_use_all_configured_dictionaries(wordle_env, monkeypa
                     assert inst._games["group:1"].game.guessed_words == ["zebra"]
             finally:
                 await inst.terminate()
-        # 未启用的词典即便仍在内存缓存里，也不能进入勾选集合的答案池。
+        # 选择不存在的词典不会悄悄退回内置集合，也不进入任何模式。
         for command in ("wordle", "dailyword", "absurdle -l 5", "wordle -l 5"):
             inst = main.WordlePlugin(
                 SimpleNamespace(),
-                Cfg(default_dict=["CET4"], default_length=[4, 5]),
+                Cfg(default_dict=["CET4-uninstalled"], default_length=[4, 5]),
             )
             try:
                 ev = _event(f"/{command}", current=command, wake=True)
@@ -83,7 +83,7 @@ def test_daily_and_absurdle_use_all_configured_dictionaries(wordle_env, monkeypa
                 assert len(out) >= 1
                 text = "\n".join(r.get_plain_text() or "" for r in out)
                 assert not inst._games
-                assert "CET4" in text or "没有可开局的已选长度" in text or "不存在长度为" in text or "已选词典中没有长度为" in text
+                assert "已选词典中没有可开局的已选长度" in text or "不存在长度为" in text or "已选词典中没有长度为" in text
             finally:
                 await inst.terminate()
 
@@ -118,16 +118,16 @@ def test_guess_only_word_cannot_start_actual_wordle_game(wordle_env, monkeypatch
 
 def test_config_normalizes_multi_select_and_legacy_string():
     from v2.config import PluginConfig
-    assert PluginConfig().default_dict == ["CET4"]
-    legacy = PluginConfig(default_dict="CET6")
-    assert legacy.default_dict == ["CET6"]
-    multi = PluginConfig(default_dict=["CET4", " school ", "CET4", "CET6"])
-    assert multi.default_dict == ["CET4", "school", "CET6"]
+    assert PluginConfig().default_dict == []
+    legacy = PluginConfig(default_dict="cet6")
+    assert legacy.default_dict == ["cet6"]
+    multi = PluginConfig(default_dict=["cet4", " school ", "cet4", "cet6"])
+    assert multi.default_dict == ["cet4", "school", "cet6"]
     assert PluginConfig(default_dict=[]).default_dict == []
-    assert PluginConfig(default_dict=None).default_dict == ["CET4"]
-    assert PluginConfig(default_dict={"CET4": True}).default_dict == ["CET4"]
-    assert PluginConfig(default_dict=["CET4", 7, " ", ""]).default_dict == ["CET4"]
-    assert PluginConfig(default_dict=[" ", 7]).default_dict == ["CET4"]
+    assert PluginConfig(default_dict=None).default_dict == []
+    assert PluginConfig(default_dict={"cet4": True}).default_dict == []
+    assert PluginConfig(default_dict=["cet4", 7, " ", ""]).default_dict == ["cet4"]
+    assert PluginConfig(default_dict=[" ", 7]).default_dict == []
     # 不因空列表误回退，用户明确取消全部选择应显示提示。
     assert PluginConfig(default_dict=[]).default_dict == []
 

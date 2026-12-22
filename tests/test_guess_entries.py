@@ -59,7 +59,7 @@ def _images(result):
 @pytest.fixture
 def runtime(wordle_env, monkeypatch):
     ds = wordle_env
-    ds.get_dic_list = lambda: ["CET4"]
+    ds.get_dic_list = lambda: ["school"]
     ds.record_word = lambda *_: None
     main = importlib.import_module("v2.main")
     monkeypatch.setattr(main, "record_word", lambda *_: None)

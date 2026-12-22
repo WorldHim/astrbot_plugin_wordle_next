@@ -33,6 +33,8 @@ def test_upload_valid_saved_refresh_and_catalog(api):
     assert {route for route, *_ in registered} == {
         "/astrbot_plugin_wordle_next/api/dictionaries",
         "/astrbot_plugin_wordle_next/api/dictionaries/upload",
+        "/astrbot_plugin_wordle_next/api/dictionaries/catalog",
+        "/astrbot_plugin_wordle_next/api/dictionaries/download",
     }
     before = ds.get_dic_list()
     assert "school" not in before
@@ -48,7 +50,7 @@ def test_upload_valid_saved_refresh_and_catalog(api):
     assert "zebra" not in ds.words_of_length("school", 5)
     catalog = {item["name"]: item for item in ds.get_dictionary_catalog()}
     assert catalog["school"] == {"name": "school", "builtin": False, "entries": 2, "answerable": 1, "guess_only": 1}
-    assert catalog["CET4"]["builtin"] is True
+    assert "CET4" not in catalog
     # 目录中只留下扫描用的合法文件，不留临时上传文件。
     assert not list(ds._CUSTOM_DIR.glob("*.upload"))
     assert not list(ds._CUSTOM_DIR.glob("*.restore.*"))
@@ -78,7 +80,7 @@ def test_upload_validation_preserves_existing_good_dictionary(api):
         ("school.json", b" " * (2 * 1024 * 1024 + 1)),
         ("../school.json", original), ("dir/school.json", original), ("school.JSON.bak", original),
         ("school.txt", original), (".json", original), ("scho ol.json", original),
-        ("CET4.json", original), ("cet4.json", original), ("", original),
+        ("", original),
         (None, original),
     ]
     for filename, raw in invalid:
@@ -99,8 +101,7 @@ def test_upload_validation_preserves_existing_good_dictionary(api):
         ("school.json", b"\xff\xfe", "UTF-8"),
         ("school.json", _payload(apple={"中释": "苹果", "未知": True}), "词条无效"),
         ("school.json", _payload(apple={"中释": []}), "词条无效"),
-        ("CET4.json", _payload(apple={"中释": "苹果"}), "内置词典同名"),
-        ("CET4.json", _payload(apple={"中释": "苹果"}), "内置词典同名"),
+        ("school.json", _payload(apple={"中释": "苹果"}, bad={"中释": []}), "词条无效"),
         ("../school.json", _payload(apple={"中释": "苹果"}), "文件名须为"),
         ("school.txt", _payload(apple={"中释": "苹果"}), "文件名须为"),
     ],
@@ -112,11 +113,12 @@ def test_validation_errors_are_actionable(api, filename, raw, needle):
     assert not list(ds._CUSTOM_DIR.glob("*.json"))
 
 
-def test_uppercase_cet4_rejected_case_insensitive(api):
+def test_case_only_filename_conflict_rejected(api):
     _main, _plugin, ds, _registered = api
-    with pytest.raises(ds.DictionaryValidationError, match="内置词典同名"):
-        ds.save_custom_dict("cEt4.json", _payload(apple={"中释": "苹果"}))
-    assert not list(ds._CUSTOM_DIR.glob("*.json"))
+    ds.save_custom_dict("school.json", _payload(apple={"中释": "苹果"}))
+    with pytest.raises(ds.DictionaryValidationError, match="仅大小写不同"):
+        ds.save_custom_dict("School.json", _payload(apple={"中释": "苹果"}))
+    assert [p.name for p in ds._CUSTOM_DIR.glob("*.json")] == ["school.json"]
 
 
 def test_replace_is_atomic_and_stats_update(api):
@@ -183,13 +185,15 @@ def test_handler_upload_response_and_errors(api, monkeypatch):
     handler = ui.DictionaryWebApi(plugin)
     class _CfgWithSchema(dict):
         pass
-    plugin.config = _CfgWithSchema(default_dict=["CET4"])
-    plugin.config.schema = {"default_dict": {"type": "list", "options": ["CET4"], "labels": ["CET4"]}}
+    ds.save_custom_dict("fruits.json", _payload(grape={"中释": "葡萄"}))
+    plugin._enabled_dicts = ["fruits"]
+    plugin.config = _CfgWithSchema(default_dict=["fruits"])
+    plugin.config.schema = {"default_dict": {"type": "list", "options": ["fruits"], "labels": ["fruits"]}}
     # Listing works without any browser-provided path and returns catalog.
     listing = asyncio.run(handler.list_dictionaries())
     assert listing["status"] == "ok"
-    assert "CET4" in {d["name"] for d in listing["data"]["dictionaries"]}
-    assert listing["data"]["selected"] == ["CET4"]
+    assert "fruits" in {d["name"] for d in listing["data"]["dictionaries"]}
+    assert listing["data"]["selected"] == ["fruits"]
 
     upload = RealUpload("school.json", _payload(apple={"中释": "苹果"}), chunk=7)
     monkeypatch.setattr(ui, "request", SimpleNamespace(files=_async_return(_AsyncMulti([upload]))))
@@ -197,7 +201,7 @@ def test_handler_upload_response_and_errors(api, monkeypatch):
     assert ok == {"status": "ok", "data": {"name": "school", "entries": 1, "answerable": 1, "guess_only": 0, "replaced": False}}
     options = plugin.config.schema["default_dict"]["options"]
     assert plugin.config.schema["default_dict"]["labels"] == options
-    assert {"CET4", "school"} <= set(options)
+    assert {"fruits", "school"} <= set(options)
     # Handler never accepts a second form field or arbitrary path.
     bad = RealUpload("../school.json", b"{}")
     monkeypatch.setattr(ui, "request", SimpleNamespace(files=_async_return(_AsyncMulti([bad]))))
@@ -215,6 +219,136 @@ class _AsyncMulti:
     def getlist(self, key):
         assert key == "file"
         return self._uploads
+
+
+class _FakeResponse:
+    def __init__(self, data, status=200):
+        self._data = data
+        self.status = status
+    def read(self, limit=-1):
+        return self._data[:limit] if limit is not None and limit >= 0 else self._data
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+
+
+def _manifest_payload(name="cet4", payload=None, url="https://github.com/o/r/releases/download/dict-assets/cet4.json"):
+    import hashlib as _hashlib
+    if payload is None:
+        payload = _payload(apple={"中释": "苹果"})
+    return {
+        "schema_version": 1,
+        "release": "dict-assets",
+        "generated_at": "2026-12-22T00:00:00Z",
+        "source": {"name": "ECDICT", "license": "MIT"},
+        "dicts": [{
+            "name": name,
+            "filename": f"{name}.json",
+            "title": "四级",
+            "entries": 1,
+            "answerable": 1,
+            "guess_only": 0,
+            "size": len(payload),
+            "sha256": _hashlib.sha256(payload).hexdigest(),
+            "download_url": url,
+        }],
+    }, payload
+
+
+def test_external_dictionary_catalog_download_install_and_update(api, monkeypatch):
+    """WebUI 一键下载走专用 Release manifest，校验大小与哈希后原子写入并即时生效。"""
+    _main, plugin, ds, _registered = api
+    ui = importlib.import_module("v2.dictionary_ui")
+    handler = ui.DictionaryWebApi(plugin)
+    manifest, payload = _manifest_payload()
+    responses = {}
+
+    class _FakeOpener:
+        def open(self, req, timeout=15):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            assert timeout == ds.DOWNLOAD_TIMEOUT
+            if url.endswith("manifest.json"):
+                return _FakeResponse(json.dumps(manifest, ensure_ascii=False).encode())
+            return _FakeResponse(responses.get(url, payload))
+
+    monkeypatch.setattr(ds, "_DOWNLOAD_OPENER", _FakeOpener())
+    catalog = asyncio.run(handler.list_downloadable())
+    assert catalog["status"] == "ok"
+    item = catalog["data"]["dicts"][0]
+    assert item["name"] == "cet4" and item["installed"] is False and item["update_available"] is False
+    assert catalog["data"]["release"] == "dict-assets"
+
+    # POST body name=白名单名称；安装后无需手动刷新即可用。
+    async def fake_json(default=None):
+        return {"name": "cet4"}
+    monkeypatch.setattr(ui, "request", SimpleNamespace(json=fake_json))
+    result = asyncio.run(handler.download_dictionary())
+    assert result["status"] == "ok"
+    assert result["data"]["name"] == "cet4" and result["data"]["entries"] == 1
+    assert result["data"]["updated"] is False and result["data"]["size"] == len(payload)
+    assert ds.save_custom_dict is not None
+    assert ds.random_word("cet4", 5) == ("apple", "苹果")
+    assert (ds._CUSTOM_DIR / "cet4.json").read_bytes() == payload
+    assert "cet4" in ds.get_dic_list()
+    installed = asyncio.run(handler.list_downloadable())["data"]["dicts"][0]
+    assert installed["installed"] is True and installed["update_available"] is False
+
+    # 下载内容被篡改：返回可读错误，保持旧词典不变。
+    bad_payload = _payload(apple={"中释": "香果"})
+    responses[manifest["dicts"][0]["download_url"]] = bad_payload
+    original = (ds._CUSTOM_DIR / "cet4.json").read_bytes()
+    failed = asyncio.run(handler.download_dictionary())
+    assert failed["status"] == "error" and "SHA256" in failed["message"]
+    assert (ds._CUSTOM_DIR / "cet4.json").read_bytes() == original
+    assert ds.random_word("cet4", 5) == ("apple", "苹果")
+
+
+def test_external_dictionary_download_failures_are_readable(api, monkeypatch):
+    _main, plugin, ds, _registered = api
+    ui = importlib.import_module("v2.dictionary_ui")
+    handler = ui.DictionaryWebApi(plugin)
+    # 非白名单名称在联网前即被拒绝。
+    async def bad_json(default=None):
+        return {"name": "../evil"}
+    monkeypatch.setattr(ui, "request", SimpleNamespace(json=bad_json))
+    result = asyncio.run(handler.download_dictionary())
+    assert result["status"] == "error" and "不在可下载清单" in result["message"]
+
+    # 清单读取失败（离线）返回可读错误而非 500，且不影响手动上传。
+    class _OfflineOpener:
+        def open(self, req, timeout=15):
+            raise ds.urllib.error.URLError("offline")
+    monkeypatch.setattr(ds, "_DOWNLOAD_OPENER", _OfflineOpener())
+    catalog = asyncio.run(handler.list_downloadable())
+    assert catalog["status"] == "error" and "下载" in catalog["message"]
+    asyncio.run(handler.list_dictionaries())
+
+
+def test_external_dictionary_manifest_rejects_untrusted_or_oversized_entries(wordle_env, monkeypatch):
+    ds = wordle_env  # noqa: F821
+    import v2.data_source as real_ds
+    # 非法 URL 协议直接拒绝。
+    with pytest.raises(real_ds.DictionaryCatalogError, match="HTTPS"):
+        real_ds._download_bytes("file:///etc/passwd", max_bytes=10, what="词典")
+    with pytest.raises(real_ds.DictionaryCatalogError, match="不受信任"):
+        real_ds._download_bytes("https://evil.example.com/x.json", max_bytes=10, what="词典")
+    oversized = b"x" * 40
+    class _TooBigOpener:
+        def open(self, req, timeout=15):
+            return _FakeResponse(oversized)
+    monkeypatch.setattr(real_ds, "_DOWNLOAD_OPENER", _TooBigOpener())
+    with pytest.raises(real_ds.DictionaryCatalogError, match="大小上限"):
+        real_ds._download_bytes(real_ds.DEFAULT_MANIFEST_URL, max_bytes=10, what="词典清单")
+    # 清单未知名称/坏哈希条目跳过，不因单个坏条目阻塞其余。
+    manifest, payload = _manifest_payload()
+    manifest["dicts"].append({"name": "unknown", "filename": "unknown.json", "size": 1, "sha256": "0"*64, "download_url": "https://github.com/x",
+                              "entries": 1, "answerable": 1, "guess_only": 0})
+    manifest["dicts"].append(dict(manifest["dicts"][0], name="cet6", filename="cet6.json", sha256="bad"))
+    manifest["dicts"][0]["download_url"] = "https://evil.example.com/cet4.json"
+    parsed = real_ds._parse_manifest(json.dumps(manifest).encode())
+    assert [d["name"] for d in parsed["dicts"]] == ["cet4"]
+    assert "cet4" in real_ds.DICTIONARY_NAMES
 
 
 def test_handler_rolls_back_on_refresh_error_without_leaking_details(api, monkeypatch):
@@ -325,9 +459,9 @@ def test_config_display_reflects_uploaded_dictionary_options(wordle_env):
         ds._sync_custom_dicts = original
     try:
         entry = cfg.schema["default_dict"]
-        assert entry["type"] == "list" and entry["default"] == ["CET4"]
+        assert entry["type"] == "list" and entry["default"] == []
         assert "school" not in entry["options"] and "school" not in entry["labels"]
-        assert cfg["default_dict"] == ["CET4"]
+        assert cfg["default_dict"] == []
         ds.save_custom_dict("school.json", _payload(apple={"中释": "苹果"}))
         # 插件上传处理器或启动初始化会走同一刷新函数；这里显式模拟上传完成后的同步。
         main.register_plugin_config_metadata(cfg, ds.get_dic_list())
@@ -347,12 +481,12 @@ def test_legacy_string_config_persisted_as_multi_select_list(tmp_path):
     schema = json.loads((Path(__file__).resolve().parents[1] / "_conf_schema.json").read_text(encoding="utf-8"))
     cfg_path = tmp_path / "cmd_config.json"
     cfg = AstrBotConfig(str(cfg_path), schema=copy.deepcopy(schema))
-    cfg["default_dict"] = "TOEFL"
+    cfg["default_dict"] = "toefl"
     cfg.save_config()
     cfg = AstrBotConfig(str(cfg_path), schema=copy.deepcopy(schema))
-    assert cfg["default_dict"] == "TOEFL"
+    assert cfg["default_dict"] == "toefl"
     parsed = main.PluginConfig.model_validate(dict(cfg))
-    assert parsed.default_dict == ["TOEFL"]
+    assert parsed.default_dict == ["toefl"]
     main._auto_fix_config(cfg, parsed)
     persisted = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-    assert persisted["default_dict"] == ["TOEFL"]
+    assert persisted["default_dict"] == ["toefl"]

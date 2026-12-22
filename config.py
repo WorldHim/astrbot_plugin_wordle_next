@@ -8,7 +8,7 @@ from astrbot.api import logger
 
 from .render import DEFAULT_COLOR_SCHEME
 
-DEFAULT_DICTS = ["CET4"]
+DEFAULT_DICTS: list[str] = []
 DEFAULT_LENGTHS = [5]
 
 _RANGES: dict[str, tuple[float, float]] = {
@@ -71,7 +71,7 @@ class PluginConfig(BaseModel):
         if isinstance(v, str):
             v = [v]
         if not isinstance(v, list):
-            logger.warning("Wordle 配置 default_dict=%r 不是字符串列表，已回退默认 CET4", v)
+            logger.warning("Wordle 配置 default_dict=%r 不是字符串列表，已回退为空（需先下载启用外置词典）", v)
             return list(DEFAULT_DICTS)
         names = []
         for name in v:
@@ -82,9 +82,9 @@ class PluginConfig(BaseModel):
             if cleaned not in names:
                 names.append(cleaned)
         # 明确取消全部勾选（原本就是空列表）时保留空集合，由对局提示先选词典；
-        # 列表里全是非法项则视为误配，回退默认 CET4。
+        # 仓库不再内置任何词典，误配也回退为空集合，不隐式启用未下载词典。
         if v and not names:
-            logger.warning("Wordle 配置 default_dict 没有有效词典，已回退默认 CET4")
+            logger.warning("Wordle 配置 default_dict 没有有效词典，已回退为空列表（请先下载并启用外置词典）")
             return list(DEFAULT_DICTS)
         return names
 
@@ -94,6 +94,22 @@ class PluginConfig(BaseModel):
         """非 dict（webui 误存字符串等）则回退默认，缺键合并交给 render.build_style。"""
         if not isinstance(v, dict):
             return copy.deepcopy(DEFAULT_COLOR_SCHEME)
+        raw_ratio = v.get("corner_radius_ratio")
+        if raw_ratio is not None:
+            try:
+                ratio = float(raw_ratio)
+            except (TypeError, ValueError):
+                logger.warning("Wordle 配色 corner_radius_ratio=%r 非法，已回退默认 0.2", raw_ratio)
+                ratio = 0.2
+            else:
+                if not 0.0 <= ratio <= 0.5:
+                    logger.warning(
+                        "Wordle 配色 corner_radius_ratio=%r 超出 0~0.5，已修正为 %s",
+                        raw_ratio, min(max(ratio, 0.0), 0.5),
+                    )
+                    ratio = min(max(ratio, 0.0), 0.5)
+            v = dict(v)
+            v["corner_radius_ratio"] = ratio
         return v
 
     @field_validator(*_RANGES, mode="before")

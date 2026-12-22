@@ -258,7 +258,7 @@ class WordlePlugin(Star):
             return
 
         if not self._enabled_dicts:
-            yield event.plain_result("未选择可用词典，请在插件 WebUI 配置中至少启用一个词典。")
+            yield event.plain_result("未选择可用词典，请在 WebUI「词典管理」下载外置 ECDICT 词典并在插件配置中启用。")
             return
         try:
             length = await asyncio.to_thread(
@@ -307,7 +307,7 @@ class WordlePlugin(Star):
                 return
 
         if not self._enabled_dicts:
-            yield event.plain_result("未选择可用词典，请在插件 WebUI 配置中至少启用一个词典。")
+            yield event.plain_result("未选择可用词典，请在 WebUI「词典管理」下载外置 ECDICT 词典并在插件配置中启用。")
             return
         try:
             if parsed_len is None:

@@ -1,5 +1,28 @@
 # 更新日志
 
+## [3.0.0] - 2026-12-22
+
+### ✨ 新增
+
+- 棋盘升级为固定圆角模板（`resources/board_template.svg` / `.png`），配色新增 `corner_radius_ratio`（默认 0.2，范围 0~0.5，非法值 warning 并回退 0.2）
+- 棋盘与反馈图片附三行 QWERTY 键盘（未猜版不含 ENTER/退格），已猜键按本局最高反馈着色、后续灰色不会降级；提示图、过期窗口裁剪图保持原样并同样支持键盘
+- 仓库改为**完全外置词典**：不再内置 `wordle.db` 和提交的 `gaokao3500.json`；新增 `scripts/build_ecdict_dicts.py`，从固定 ECDICT 快照按 `zk/gk/ky/cet4/cet6/toefl/ielts/gre` 八个标签生成词典与 `manifest.json`（含 SHA256、大小、可作答案/仅猜测统计）
+- 新增 GitHub Actions 工作流 `.github/workflows/publish-dicts.yml`：手动或生成器更新时发布 8 份词典 + manifest 到专用 Release `dict-assets`（不承载插件版本源码归档）
+- 新增 WebUI「词典管理 → ECDICT 外置词典」列表与一键下载/更新：服务端读取 manifest、校验下载大小与 SHA256、原子保存并立即刷新缓存；失败保留旧词典且给出可读错误；离线仍支持手动上传 JSON
+- `default_dict` 默认改为 `[]`，需从已安装词典中勾选；旧字符串配置仍迁移为列表，旧内置词典名在安装对应外置词典前不可用
+
+### 🔧 修复与兼容
+
+- 词典数据层只从 `wordle_data/custom_dict/` 同步运行时 SQLite 索引；移除旧版随附词条残留，无可用词典时三模式给出明确安装提示
+- 自定义词典校验移除内置词典同名限制，保留逐文件严格校验、大小写冲突检测、2 MB 上限与原子回滚
+- 评分与键盘状态使用同一反馈规则，仅猜测形不进入答案池，但仍在所选词典范围内可猜
+- 旧 `scripts/build_gaokao_dict.py` 保留兼容入口和单份 `gk` 输出能力
+
+### 🧪 测试
+
+- 重写生成器测试为不依赖已提交产物：fixture 覆盖 8 词典/manifest 格式、大小与哈希、gk 字节确定性、缺列报错、无大产物提交；`GAOKAO_ECDICT_CSV` 可选整份复现
+- 新增圆角模板/键盘像素与状态回归、WebUI 清单读取/下载/篡改/离线/非法 URL/超限条目测试，全部离线运行（113 passed, 1 skipped）
+
 ## [2.2.0] - 2026-12-22
 
 ### ✨ 新增

@@ -42,8 +42,8 @@ def wordle_env(tmp_path, monkeypatch):
     custom = data_root / "plugin_data" / "wordle_data" / "custom_dict"
     custom.mkdir(parents=True)
     db = tmp_path / "wordle.db"
-    shutil.copy2(ds._DB_PATH, db)
     monkeypatch.setattr(ds, "_DB_PATH", db)
+    monkeypatch.setattr(ds, "words_dir", tmp_path)
     monkeypatch.setattr(ds, "get_astrbot_plugin_data_path", lambda: str(data_root / "plugin_data"))
     monkeypatch.setattr(ds, "_CUSTOM_DIR", custom)
     ds._dic_list = None

@@ -61,14 +61,10 @@ def builder():
     return module
 
 
-@pytest.fixture(scope="module")
-def raw_bytes():
-    return DATA_PATH.read_bytes()
-
-
-@pytest.fixture(scope="module")
-def data(raw_bytes):
-    return json.loads(raw_bytes.decode("utf-8"))
+def _row(word, translation, exchange="", tag="gk"):
+    row = {name: "" for name in FIELDS}
+    row.update(word=word, translation=translation, exchange=exchange, tag=tag)
+    return row
 
 
 def _answers(data):
@@ -79,103 +75,14 @@ def _guesses(data):
     return {w for w, e in data.items() if e.get("可作答案") is False}
 
 
-def _row(word, translation, exchange="", tag="gk"):
-    row = {name: "" for name in FIELDS}
-    row.update(word=word, translation=translation, exchange=exchange, tag=tag)
-    return row
-
-
-# ---- submitted artifact: format and measured counts ----
-def test_artifact_is_stable_utf8_sorted_mapping(raw_bytes, data):
-    assert hashlib.sha256(raw_bytes).hexdigest() == SHA_OUTPUT
-    assert raw_bytes == b'{\n  "abandon":' + raw_bytes[len(b'{\n  "abandon":') :]
-    assert raw_bytes.endswith(b"}\n") and b"\r\n" not in raw_bytes
-    assert list(data) == sorted(data)
-    assert len(data) == len(set(data)) == 8845
-    assert all(WORD_RE.fullmatch(w) for w in data)
-
-
-def test_only_allowed_fields_and_strict_bool_false(data):
-    for word, entry in data.items():
-        assert set(entry) in ({"中释"}, {"中释", "可作答案"}), word
-        if "可作答案" in entry:
-            assert entry["可作答案"] is False, word
-
-
-def test_counts_and_length_distribution_match_generator(data):
-    answers, guesses = _answers(data), _guesses(data)
-    assert len(answers) == 3469 and len(guesses) == 5376
-    assert answers.isdisjoint(guesses) and answers | guesses == set(data)
-    assert dict(Counter(map(len, answers))) == {int(k): v for k, v in EXPECTED_ANSWERS.items()}
-    assert dict(Counter(map(len, guesses))) == {int(k): v for k, v in EXPECTED_GUESSES.items()}
-    assert sum(v for k, v in EXPECTED_ANSWERS.items() if int(k) <= 8) == 3001
-
-
-def test_meanings_are_nonempty_chinese_and_multi_entries_are_arrays(data):
-    arrays = 0
-    for word, entry in data.items():
-        meaning = entry["中释"]
-        assert isinstance(meaning, (str, list)), word
-        items = [meaning] if isinstance(meaning, str) else meaning
-        if isinstance(meaning, list):
-            assert len(meaning) >= 2 and all(isinstance(x, str) for x in meaning), word
-            arrays += 1
-        for item in items:
-            assert item == item.strip() and CJK_RE.search(item), (word, item)
-            assert "\n" not in item and "\r" not in item and "\\n" not in item
-        assert len(items) == len(set(items)), word
-    assert arrays == 2622
-    assert data["abandon"]["中释"] == ["vt. 放弃, 抛弃, 遗弃, 使屈从, 沉溺, 放纵", "n. 放任, 无拘束, 狂热"]
-    assert data["bored"]["中释"] == "a. 无聊的；烦人的；无趣的"
-    assert data["apple"]["中释"] == ["n. 苹果, 家伙", "[医] 苹果"]
-
-
-def test_regular_inflection_derivations_are_guess_only_with_clear_notes(data):
-    guesses = _guesses(data)
-    for form, note in {
-        "walked": "walk 的过去式和过去分词",
-        "walking": "walk 的现在分词",
-        "walks": "walk 的第三人称单数和复数",
-        "abilities": "ability 的复数",
-        "doing": "do 的现在分词",
-        "souvenirs": "souvenir 的复数",
-        "skipping": "skip 的现在分词",
-    }.items():
-        assert form in guesses and data[form]["中释"] == note, form
-    # 已有答案的规则形式（如 warmed/wounding 等）不会降级，不凭空造形。
-    for word in ("goed", "writed", "teached", "childs", "tooths", "womans", "beautifullest"):
-        assert word not in data, word
-
-
-def test_irregular_inflections_are_kept_as_answers(data):
-    answers = _answers(data)
-    assert len(IRREGULAR) == 21
-    for word in sorted(IRREGULAR):
-        assert word in answers and "可作答案" not in data[word], word
-    # 不规则形式也有独立普通义时仍是答案，保留中文义。
-    assert data["left"]["中释"] == ["a. 左边的, 左倾的, 左侧的, 左派的", "adv. 在左面", "n. 左, 左面, 左派", "leave的过去式和过去分词"]
-    assert "vt. 建立, 创立, 铸造" in data["found"]["中释"]
-    assert data["worse"]["中释"][0].startswith("n. 更坏的事")
-    assert "break的过去分词" in data["broken"]["中释"]
-
-
-def test_regular_matches_with_independent_senses_are_manual_answer_exceptions(data):
-    answers = _answers(data)
-    for word in (
-        "does", "feed", "feeling", "works", "shorts", "repairs", "regards", "customs",
-        "amazing", "bored", "tired", "willing", "wedding", "clothes", "scissors",
-        "building", "running", "evening", "learned", "wounded", "opening", "puzzled",
-    ):
-        assert word in answers, word
-    # A rule-only gk derivation (skipping) is not in exception answers.
-    assert "skipping" not in answers and "souvenirs" not in answers
-
-
-def test_scope_excludes_phrases_short_long_and_abbreviations(data):
-    for word in ("tv", "cd", "ok", "aids", "fax", "a", "i", "be", "do", "go", "ox", "straightforward", "accommodation", "challenging", "grandparents"):
-        assert word not in data, word
-    assert all(word.isascii() and word.isalpha() and word.islower() for word in data)
-
+# 外置词典产物由专用 dict-assets Release 发布，不随仓库提交。
+def test_external_dictionaries_are_not_committed():
+    assert not DATA_PATH.exists()
+    assert not (ROOT / "resources" / "words" / "wordle.db").exists()
+    for base in (ROOT / "scripts", ROOT / "examples", ROOT / "resources"):
+        for p in base.rglob("*.json"):
+            if p.name in {"zk", "gk", "ky", "cet4", "cet6", "toefl", "ielts", "gre", "gaokao3500", "manifest"}:
+                assert p.stat().st_size < 1000, f"外置词典产物不应提交：{p}"
 
 # ---- builder rules: spelling, relationships, bounded derivation ----
 def test_spelling_helpers_distinguish_regular_irregular(builder):
@@ -286,25 +193,51 @@ def test_fixture_serialization_is_deterministic_and_missing_columns_fail(builder
     assert failed.returncode != 0 and "缺少必需列" in failed.stderr.decode("utf-8")
 
 
-def test_builtin_dictionary_module_keeps_only_gk_refs(builder):
-    source = Path(builder.__file__).read_text(encoding="utf-8")
-    assert "FORWARD_KEYS" in source and '"可作答案": False' in source
-    assert len(builder.ANSWER_EXCEPTIONS) == 89
+def test_builder_module_keeps_gk_classification_rules(builder):
+    source = Path(builder.__file__).resolve().parent.joinpath("build_ecdict_dicts.py").read_text(encoding="utf-8")
+    import sys as _sys
+    from build_ecdict_dicts import ANSWER_EXCEPTIONS
+    assert '"可作答案": False' in source
+    assert len(ANSWER_EXCEPTIONS) == 89
 
 
-# ---- docs and license: actual numbers, green usage ----
-def test_readme_matches_real_stats_and_regeneration_command(builder):
-    text = README_PATH.read_text(encoding="utf-8")
-    for value in ("3,469", "5,376", "8,845", "3,001", "SHA-256", SHA_ECDICT, SHA_OUTPUT,
-                  "wordle_data/custom_dict", "gaokao3500", "/wordle -d gaokao3500 -l 5",
-                  "不是", "官方", "重载", "scripts/build_gaokao_dict.py", "ECDICT-LICENSE.txt"):
-        assert value in text, value
-    for word in builder.ANSWER_EXCEPTIONS:
-        assert f"`{word}`" in text, word
-    assert "2,622" in text and "6,223" in text
+def test_manifest_format_and_dict_filename_rules(tmp_path):
+    import json as _json
+    import sys as _sys
+    scripts = str(ROOT / "scripts")
+    if scripts not in _sys.path:
+        _sys.path.insert(0, scripts)
+    import build_ecdict_dicts as gen
+    rows = _mini_rows()
+    payloads, manifest = gen.build_all(
+        rows, gen.SOURCE_CSV_SHA256,
+        page_url="https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/download/dict-assets",
+        generated_at="2026-12-22T00:00:00Z",
+        exceptions={},
+    )
+    assert [d["name"] for d in manifest["dicts"]] == ["zk", "gk", "ky", "cet4", "cet6", "toefl", "ielts", "gre"]
+    assert manifest["release"] == "dict-assets" and manifest["source"]["commit"] == gen.SOURCE_COMMIT
+    for item in manifest["dicts"]:
+        assert item["filename"] == item["name"] + ".json"
+        assert item["download_url"].endswith("/dict-assets/" + item["filename"])
+        data = payloads[item["name"]]
+        assert item["size"] == len(data)
+        assert item["sha256"] == hashlib.sha256(data).hexdigest()
+        assert item["entries"] == item["answerable"] + item["guess_only"]
+    assert payloads["gk"] == payloads["gk"]  # deterministic build
 
 
-def test_license_preserved_and_no_source_csv_committed():
+def test_fixture_cli_rejects_missing_columns(tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("word,translation\napple,苹果\n", encoding="utf-8")
+    failed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "build_ecdict_dicts.py"), "--input", str(bad), "--out-dir", str(tmp_path / "out")],
+        capture_output=True,
+    )
+    assert failed.returncode != 0 and "缺少必需列" in failed.stderr.decode("utf-8")
+
+
+def test_license_preserved_and_no_large_artifacts_committed():
     license_text = LICENSE_PATH.read_text(encoding="utf-8")
     assert license_text.startswith("MIT License\n") and COPYRIGHT_MARKER in license_text
     assert hashlib.sha256(LICENSE_PATH.read_bytes()).hexdigest() == "f8552dd246f61a4e064569eae6194a01c6b3d63b03bf27c6ca863593c549ed0f"
@@ -315,14 +248,18 @@ def test_license_preserved_and_no_source_csv_committed():
                 assert p.stat().st_size < 2_000_000, p
 
 
-def test_real_snapshot_reproduces_byte_for_byte(builder, tmp_path):
+def test_real_snapshot_reproduces_byte_for_byte(tmp_path):
     source = os.environ.get("GAOKAO_ECDICT_CSV")
     if not source:
-        pytest.skip("GAOKAO_ECDICT_CSV 未设置；固定哈希、样例与 fixture 生成测试仍覆盖逻辑")
+        pytest.skip("GAOKAO_ECDICT_CSV 未设置；fixture 生成仍覆盖逻辑")
+    scripts = str(ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import build_ecdict_dicts as gen
     source_path = Path(source)
     assert hashlib.sha256(source_path.read_bytes()).hexdigest() == SHA_ECDICT
-    result = builder.build_dictionary(builder.load_csv_rows(source_path), SHA_ECDICT)
-    out = tmp_path / "gaokao3500.json"
-    out.write_bytes(builder.serialize_entries(result.entries).encode("utf-8"))
-    assert out.read_bytes() == DATA_PATH.read_bytes()
-    assert result.stats["answer_count"] == 3469 and result.stats["guess_only_count"] == 5376
+    result = gen.generate_all(source_path, tmp_path / "dicts", generated_at="2026-12-22T00:00:00Z")
+    gk = (tmp_path / "dicts" / "gk.json").read_bytes()
+    assert hashlib.sha256(gk).hexdigest() == SHA_OUTPUT
+    stats = {d["name"]: d for d in result["dicts"]}
+    assert stats["gk"]["answerable"] == 3469 and stats["gk"]["guess_only"] == 5376

@@ -71,7 +71,7 @@ def test_guess_only_entries_can_be_guessed_but_not_selected(wordle_env, monkeypa
         ds.random_word("school", 7)
     assert ds.is_valid_guess("zyzzyvae", "school")
     assert ds.is_valid_guess("child", "school")
-    assert not ds.is_valid_guess("zyzzyvae", "CET4")
+    assert not ds.is_valid_guess("zyzzyvae", "uninstalled")
     assert not ds.is_valid_guess("invalid", "school")
     assert ds.is_valid_guess("child")
 
@@ -79,8 +79,6 @@ def test_guess_only_entries_can_be_guessed_but_not_selected(wordle_env, monkeypa
 def test_guess_only_entries_are_excluded_from_daily_and_absurdle_pools(wordle_env, monkeypatch):
     ds = wordle_env
     monkeypatch.setattr(ds, "_spell", type("Spell", (), {"unknown": lambda self, ws: {w for w in ws if w != "child"}})())
-    with sqlite3.connect(ds._DB_PATH) as conn:
-        conn.execute("DELETE FROM words")
     _write(
         ds,
         "school",
@@ -99,7 +97,7 @@ def test_guess_only_entries_are_excluded_from_daily_and_absurdle_pools(wordle_en
         assert word == "example", "仅猜测词进入了每日词池"
     assert ds.is_valid_guess("zyzzyvae")
     assert ds.is_valid_guess("zyzzyvae", "school")
-    assert not ds.is_valid_guess("zyzzyvae", "CET4")
+    assert not ds.is_valid_guess("zyzzyvae", "uninstalled")
     assert ds.meaning_of("zyzzyvae") == ""
 
 
@@ -149,14 +147,12 @@ def test_broken_json_encoding_and_filename_are_isolated(wordle_env, caplog):
     (ds._CUSTOM_DIR / "binary.json").write_bytes(b"\xff\xfe\x00")
     (ds._CUSTOM_DIR / "bad name.json").write_text('{"apple":{}}', encoding="utf-8")
     (ds._CUSTOM_DIR / "bad-name.json").write_text('{"apple":{}}', encoding="utf-8")
-    (ds._CUSTOM_DIR / "CET4.json").write_text('{"apple":{"中释":"苹果"}}', encoding="utf-8")
     _write(ds, "good", {"apple": {"中释": "苹果"}})
     names = ds.get_dic_list()
     assert "good" in names
     assert not {"syntax", "binary", "bad name", "bad-name"} & set(names)
-    assert ds.random_word("CET4", 4)[0] != "apple"
     logs = caplog.text
-    for name in ("syntax", "binary", "bad name", "bad-name", "CET4"):
+    for name in ("syntax", "binary", "bad name", "bad-name"):
         assert name in logs
 
 

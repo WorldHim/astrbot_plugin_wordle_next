@@ -32,14 +32,36 @@
     .table-scroll { overflow-x:auto; }
     .note { margin:12px 0 0; font-size:.92em; color:var(--muted); }
     code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+    .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px; }
+    .toolbar .muted { flex:1 1 240px; margin:0; }
+    .table-scroll + .note { margin-top:10px; }
+    .btn-row { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
+    button.secondary { background:transparent; color:var(--brand); border:1px solid var(--line); padding:7px 14px; }
+    [data-theme="dark"] button.secondary { color:var(--brand); }
   </style>
 </head>
 <body>
 <main>
   <header>
     <h1>Wordle 词典管理</h1>
-    <p class="muted">上传自定义词典文件（UTF-8 JSON），校验通过后自动保存在插件数据目录的 <code>wordle_data/custom_dict/</code>，并立即载入。</p>
+    <p class="muted">从 Wordle 外置 ECDICT 词典专用 Release 下载词典，或手动上传 UTF-8 JSON 文件；校验通过后保存在插件数据目录的 <code>wordle_data/custom_dict/</code>，并立即载入。</p>
   </header>
+  <section class="card" aria-labelledby="download-title">
+    <h2 id="download-title">ECDICT 外置词典（专用 Release）</h2>
+    <p class="muted">词典只由专用 <code>dict-assets</code> Release 以附件形式发布，不随插件仓库分发。下载后会自动校验大小与 SHA256，并立即载入；已安装词典同名更新会替换旧版本，下载或校验失败时保留原文件。</p>
+    <div class="toolbar">
+      <button id="catalog-refresh" type="button" class="secondary">刷新清单</button>
+      <span id="catalog-note" class="muted" role="status" aria-live="polite">正在读取 Release 清单…</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>词典</th><th>说明</th><th>词条数</th><th>大小</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="catalog-rows"><tr><td colspan="6">正在加载…</td></tr></tbody>
+      </table>
+    </div>
+    <p id="download-status" role="status" aria-live="polite"></p>
+    <p class="note">无法访问 GitHub 时，可在浏览器打开该 Release 页面手动下载 <code>*.json</code> 附件，再使用下方「上传词典」保存；或直接把文件放入 <code>wordle_data/custom_dict/</code> 后重载插件。安装后记得在本插件配置中勾选启用。</p>
+  </section>
   <section class="card" aria-labelledby="upload-title">
     <h2 id="upload-title">上传词典</h2>
     <form id="upload-form">
@@ -48,7 +70,7 @@
       <button id="upload-btn" type="submit">校验并保存</button>
     </form>
     <p id="status" role="status" aria-live="polite">同名文件校验通过后会被原子替换；未通过时保持原词典不变。</p>
-    <p class="note">文件名为词典名（仅英文字母和数字，如 <code>school.json</code>），不能与内置词典重名。格式见仓库的 <code>docs/custom_dict.md</code>。保存后可在插件配置中刷新下拉列表并勾选启用；未勾选的词典仍可用 <code>/wordle -d 词典名</code> 单次使用。</p>
+    <p class="note">文件名为词典名（仅英文字母和数字，如 <code>school.json</code>）。格式见仓库的 <code>docs/custom_dict.md</code>。保存后可在插件配置中刷新下拉列表并勾选启用；未勾选的词典仍可用 <code>/wordle -d 词典名</code> 单次使用。仓库不再内置词典，默认配置不启用任何词典。</p>
   </section>
   <section class="card" aria-labelledby="list-title">
     <h2 id="list-title">当前已加载词典</h2>
@@ -70,6 +92,10 @@
   const button = document.getElementById("upload-btn");
   const status = document.getElementById("status");
   const rows = document.getElementById("dict-rows");
+  const catalogRows = document.getElementById("catalog-rows");
+  const catalogNote = document.getElementById("catalog-note");
+  const catalogRefresh = document.getElementById("catalog-refresh");
+  const downloadStatus = document.getElementById("download-status");
   if (!bridge) {
     status.textContent = "词典管理页面需要 AstrBot 插件页面环境，请从管理面板打开本插件页面。";
     status.className = "err";
@@ -99,14 +125,12 @@
     for (const item of items) {
       const tr = document.createElement("tr");
       const name = cell(item.name);
-      if (item.builtin) {
-        const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = "内置";
-        name.append(tag);
-      }
-      tr.append(name, cell(item.builtin ? "内置" : "自定义"), cell(item.answerable),
-                cell(item.builtin ? 0 : item.guess_only), cell(item.entries));
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = "外置";
+      name.append(tag);
+      tr.append(name, cell("已安装"), cell(item.answerable),
+                cell(item.guess_only), cell(item.entries));
       rows.append(tr);
     }
   }
@@ -130,6 +154,99 @@
       return null;
     }
   }
+  function formatBytes(value) {
+    if (!Number.isFinite(value)) { return "—"; }
+    if (value >= 1048576) { return (value / 1048576).toFixed(2) + " MB"; }
+    return Math.max(1, Math.round(value / 1024)) + " KB";
+  }
+  function setDownloadStatus(text, kind) {
+    downloadStatus.textContent = text;
+    downloadStatus.className = kind || "";
+  }
+  async function downloadOne(name, button) {
+    button.disabled = true;
+    setDownloadStatus("正在下载、校验并安装「" + name + "」…");
+    try {
+      const response = await bridge.apiPost("api/dictionaries/download", { name: name });
+      if (response && response.status === "error") {
+        throw new Error(response.message || "下载失败");
+      }
+      const result = response && response.data ? response.data : response;
+      if (!result || typeof result.name !== "string") {
+        throw new Error("服务器返回了无法识别的结果");
+      }
+      setDownloadStatus("已安装「" + result.name + "」：共 " + result.entries + " 条，可作答案 " +
+                        result.answerable + " 条，仅猜测形 " + result.guess_only + " 条。" +
+                        (result.updated || result.replaced ? "已更新到清单版本。" : ""), "ok");
+      await Promise.all([refresh(), loadCatalog()]);
+    } catch (error) {
+      setDownloadStatus("安装失败：" + (error.message || String(error)) + "（原有词典不受影响）", "err");
+      button.disabled = false;
+    }
+  }
+  function renderCatalog(data) {
+    catalogRows.replaceChildren();
+    const items = (data && data.dicts) || [];
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = cell("清单暂无可用词典");
+      td.colSpan = 6;
+      tr.append(td);
+      catalogRows.append(tr);
+      return;
+    }
+    for (const item of items) {
+      const tr = document.createElement("tr");
+      const name = cell(item.name);
+      if (item.installed) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = item.update_available ? "可更新" : "已安装";
+        name.append(tag);
+      }
+      const state = item.installed ? (item.update_available ? "有可用更新" : "已是最新") : "未安装";
+      tr.append(name, cell(item.title || "ECDICT 词典"), cell(item.entries), cell(formatBytes(item.size)), cell(state));
+      const actionCell = cell("");
+      const btnRow = document.createElement("div");
+      btnRow.className = "btn-row";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = item.installed && !item.update_available ? "secondary" : "";
+      button.textContent = item.installed ? (item.update_available ? "更新" : "重新下载") : "下载并安装";
+      button.addEventListener("click", function () { downloadOne(item.name, button); });
+      btnRow.append(button);
+      actionCell.append(btnRow);
+      tr.append(actionCell);
+      catalogRows.append(tr);
+    }
+  }
+  async function loadCatalog() {
+    catalogNote.textContent = "正在读取 Release 清单…";
+    try {
+      const response = await bridge.apiGet("api/dictionaries/catalog", {});
+      if (response && response.status === "error") {
+        throw new Error(response.message || "读取 Release 清单失败");
+      }
+      const data = response && response.data && Array.isArray(response.data.dicts) ? response.data : response;
+      if (!data || !Array.isArray(data.dicts)) {
+        throw new Error("服务器返回了无法识别的清单");
+      }
+      renderCatalog(data);
+      catalogNote.textContent = "共 " + data.dicts.length + " 份可下载词典" +
+        (data.generated_at ? " · 生成于 " + data.generated_at : "") + " · 来源 ECDICT";
+      return data;
+    } catch (error) {
+      catalogRows.replaceChildren();
+      const tr = document.createElement("tr");
+      const td = cell("无法读取 Release 清单：" + (error.message || String(error)));
+      td.colSpan = 6;
+      tr.append(td);
+      catalogRows.append(tr);
+      catalogNote.textContent = "离线或清单暂时不可用；仍可手动下载附件后上传。";
+      return null;
+    }
+  }
+  catalogRefresh.addEventListener("click", function () { loadCatalog(); });
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const file = input.files && input.files[0];
@@ -150,7 +267,7 @@
                 " 条，仅猜测形 " + result.guess_only + " 条。" + (result.replaced ? "已替换旧版本。" : ""), "ok");
       form.reset();
       input.value = "";
-      await refresh();
+      await Promise.all([refresh(), loadCatalog()]);
     } catch (error) {
       setStatus("上传失败：" + (error.message || String(error)), "err");
     } finally {
@@ -158,6 +275,7 @@
     }
   });
   refresh();
+  loadCatalog();
 })();
 </script>
 </body>

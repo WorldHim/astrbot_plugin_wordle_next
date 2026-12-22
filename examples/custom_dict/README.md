@@ -1,19 +1,30 @@
-# 高中英语自定义词典（gaokao3500）
+# ECDICT 外置词典（8 个标签词表）
 
-`gaokao3500.json` 是一份可直接加载的 Wordle 自定义词典。它依据 MIT 许可的 [ECDICT](https://github.com/skywind3000/ECDICT) 开放词库中带 `gk`（高考）标签的记录整理，**不是教育部或其它教育主管部门官方发布的完整“高考 3500 词”表**。词条数量和释义来自 ECDICT 快照，名称 `gaokao3500` 只是词表名，实际有 **3,469 个可作答案**的词条。
+Wordle v3 不再向仓库提交词典 JSON 或 SQLite 词条库。8 份词典由 `scripts/build_ecdict_dicts.py` 从 MIT 许可的 [ECDICT](https://github.com/skywind3000/ECDICT) 固定快照按标签生成，托管在专用 GitHub Release **`dict-assets`**（附件仅 `manifest.json` 与以下 8 份 `.json`，不承载插件版本的源码归档）。
+
+| 词典名 | 说明 | ECDICT 标签 | 词条总数 | 可作答案 | 仅猜测形 | 字节数 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `zk` | 中考核心词汇 | `zk` | 4,125 | 1,541 | 2,584 | 430,596 |
+| `gk` | 高考词汇（不是官方 3500 定稿） | `gk` | 8,845 | 3,469 | 5,376 | 906,372 |
+| `ky` | 考研词汇 | `ky` | 11,904 | 4,451 | 7,453 | 1,219,992 |
+| `cet4` | 大学英语四级 | `cet4` | 9,386 | 3,556 | 5,830 | 965,856 |
+| `cet6` | 大学英语六级 | `cet6` | 12,490 | 4,851 | 7,639 | 1,273,663 |
+| `toefl` | 托福词汇 | `toefl` | 14,311 | 5,808 | 8,503 | 1,429,228 |
+| `ielts` | 雅思词汇 | `ielts` | 11,390 | 4,276 | 7,114 | 1,169,528 |
+| `gre` | GRE 词汇 | `gre` | 15,552 | 6,442 | 9,110 | 1,522,014 |
 
 - 来源快照 commit：`39cfb9672c0906b63569e0453c2e6abfb9ab182a`。
 - 原始 `ecdict.csv`：66,009,548 字节，SHA-256 `d1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc`，**原始 CSV 未提交到本仓库**。
 - 许可：MIT，Copyright (c) 2025 Linwei。上游 `LICENSE` 的 SHA-256 为 `f8552dd246f61a4e064569eae6194a01c6b3d63b03bf27c6ca863593c549ed0f`，原文见同目录 [ECDICT-LICENSE.txt](ECDICT-LICENSE.txt)。
-- 交付文件 `gaokao3500.json`：UTF-8 无 BOM、LF、两空格缩进，906,372 字节，SHA-256 `b1af604a0228e427434a45a927912c4c896d95e15ab1d9215a29d4f7e182fc04`。
+- 每份文件为 UTF-8 无 BOM、LF、两空格缩进；具体大小及 SHA-256 以 Release 的 `manifest.json` 为准（生成器写入、测试验证一致）。
 
 ## 安装与开局
 
-1. 将 [gaokao3500.json](gaokao3500.json) 复制到 AstrBot 插件数据目录下的 `wordle_data/custom_dict/`，例如 `<AstrBot 根目录>/data/plugin_data/wordle_data/custom_dict/gaokao3500.json`。不同部署方式的插件数据目录以 AstrBot 管理面板为准。
-2. **重启 AstrBot 或在管理面板重载插件**后生效。插件只在启动或重载时扫描并替换自定义词典，文件修改不会热加载。
-3. 发送 `/wordle -d gaokao3500 -l 5` 使用该词典开一局 5 字母经典局。
+**推荐：WebUI 一键下载。** 打开本插件「词典管理」页面的「ECDICT 外置词典」卡片，点击目标词典的「下载并安装」/「更新」。插件会从专用 Release 读取 `manifest.json`、下载对应文件、校验大小与 SHA-256、原子写入 `wordle_data/custom_dict/` 并立即刷新缓存。之后在 AstrBot 插件配置的 `default_dict` 多选列表中勾选启用（默认 `[]`），即可用于 `/wordle`、每日挑战与 Absurdle；或用 `/wordle -d cet4 -l 5` 临时指定已安装词典。
 
-它是一份普通自定义词典，不写入内置 `resources/` 或 `wordle.db`，不改 `default_dict`（默认 `CET4`），也不改变默认词长。
+**离线：手动安装。** 在浏览器打开 [dict-assets Release](https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/tag/dict-assets)，下载 `<词典名>.json`：可用「词典管理 → 上传自定义词典」上传，或复制到 `<AstrBot 根目录>/data/plugin_data/wordle_data/custom_dict/<词典名>.json` 后重启/重载插件。直接改目录后必须重启或重载；WebUI 上传/下载会立即生效。
+
+词典文件最大 2 MB，八份均低于上限。仓库不预装任何词典；`default_dict` 默认空列表，首次使用请先安装再勾选。
 
 ## 可玩范围
 
@@ -48,7 +59,7 @@
 
 ## 分类规则
 
-生成器是仓库根目录的 [`scripts/build_gaokao_dict.py`](../../scripts/build_gaokao_dict.py)，仅使用 Python 标准库。
+生成器是仓库根目录的 [`scripts/build_ecdict_dicts.py`](../../scripts/build_ecdict_dicts.py)（`scripts/build_gaokao_dict.py` 保留为单份 gk 的兼容入口），仅使用 Python 标准库。每个词典只收集 `tag` 含自身标签的记录，其余规则与 gk 一致；规则匹配的人工例外表仅对当前词典中实际出现的规则变形生效（gk 保留全表强校验，避免例外登记退化）。下面的逐项统计针对 gk 词表。
 
 1. **收词范围**：`tag` 按空白切分后含 `gk`。`word` 只保留小写或 Titlecase 规范化的纯 ASCII 字母单词；全大写、混合大小写、含标点/空格、非字母以及含非 ASCII 字符的原始记录排除。只要 3～10 字母且 `translation` 至少有一行含中文的 gk 词进入范围。没有有效中文释义的 gk 词（本次为 0）不进入答案池。
 2. **释义清洗**：只取 `translation`，按字面 `\n`/`\r\n` 分行，去空白、去重保序、只保留含汉字的行。答案条目最多本次观测到 7 行；不改写为考试解释。
@@ -107,10 +118,17 @@
 
 ## 复现与核验
 
+需要自行下载并校验上面的 ECDICT 原始 CSV（不随仓库分发），然后运行：
+
 ```bash
-python scripts/build_gaokao_dict.py \
+python scripts/build_ecdict_dicts.py \
   --input /path/to/verified-ecdict.csv \
-  --output examples/custom_dict/gaokao3500.json
+  --out-dir dist/dicts \
+  --page-url "https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/download/dict-assets"
 ```
 
-运行前自行确认 CSV 的 SHA-256 与上面的固定快照一致；脚本退出码非零表示缺列等错误，哈希不同会向 stderr 提醒。生成器不联网，输出统计到 stdout。真实重新生成一份的输出统计在本仓库测试中以固定哈希和样例覆盖；默认测试不访问网络，不要求原始 CSV；可选设置 `GAOKAO_ECDICT_CSV` 指向校验过的 CSV 做整份字节级复现测试。
+命令会写出 `zk.json`、`gk.json`、`ky.json`、`cet4.json`、`cet6.json`、`toefl.json`、`ielts.json`、`gre.json` 与 `manifest.json`。`--generated-at` 可固定时间戳使 manifest 完全可复现。脚本不联网，校验 CSV 哈希，缺列时以非零退出码报错。旧入口 `scripts/build_gaokao_dict.py --input ecdict.csv --output gk.json` 仍可单独生成与 `gk.json` 字节一致的高考词典。
+
+仓库测试不访问网络、不要求原始 CSV：fixture 覆盖 8 词典/manifest 格式与哈希、缺列报错、gk 确定性以及无大产物入库；设置环境变量 `GAOKAO_ECDICT_CSV` 指向校验过的 CSV 时可运行整份复现（gk 的 SHA-256 应为 `b1af604a0228e427434a45a927912c4c896d95e15ab1d9215a29d4f7e182fc04`，可作答案 3,469、仅猜测形 5,376）。
+
+发布由 [`.github/workflows/publish-dicts.yml`](../../.github/workflows/publish-dicts.yml) 负责：手动触发或生成器脚本变更时重建、校验哈希，并把 9 个附件（manifest + 8 词典）上传到固定 tag `dict-assets` 的 Release。也可在本地 `gh release upload dict-assets dist/dicts/*.json --clobber` 更新同一 Release；插件 `data_source.DEFAULT_MANIFEST_URL` 默认指向该 Release 的 `manifest.json`。

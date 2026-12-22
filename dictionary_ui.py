@@ -9,7 +9,11 @@ from astrbot.api.web import request
 
 from .data_source import (
     MAX_UPLOAD_BYTES,
+    DictionaryCatalogError,
+    DictionaryDownloadError,
     DictionaryValidationError,
+    dictionary_catalog_status,
+    download_catalog_dictionary,
     get_dic_list,
     get_dictionary_catalog,
     save_custom_dict,
@@ -84,6 +88,37 @@ class DictionaryWebApi:
             logger.error("Wordle WebUI 词典上传失败: %s", exc, exc_info=True)
             return {"status": "error", "message": "保存词典失败，请查看插件日志"}
 
+    async def list_downloadable(self, **_kwargs) -> dict:
+        """读取专用 Release 的 manifest 并返回每个词典的本地安装状态。"""
+        try:
+            return {"status": "ok", "data": dictionary_catalog_status()}
+        except DictionaryCatalogError as exc:
+            logger.warning("Wordle WebUI 读取外置词典清单失败: %s", exc)
+            return {"status": "error", "message": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - 页面需要可读错误，不泄露堆栈
+            logger.warning("Wordle WebUI 读取外置词典清单失败: %s", exc)
+            return {"status": "error", "message": "读取外置词典清单失败，请稍后重试或查看插件日志"}
+
+    async def download_dictionary(self, **_kwargs) -> dict:
+        """按清单中的白名单名称下载并校验安装；失败保留旧词典。"""
+        try:
+            body = await request.json(default={})
+            name = body.get("name") if isinstance(body, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                return {"status": "error", "message": "请提供要下载的词典名称"}
+            result = download_catalog_dictionary(name.strip())
+            register_plugin_config_metadata(self.plugin.config, get_dic_list())
+            logger.info(
+                "Wordle WebUI 下载外置词典 %s（%s 条词条%s）",
+                result["name"], result["entries"], "，已更新" if result.get("updated") else "",
+            )
+            return {"status": "ok", "data": result}
+        except (DictionaryCatalogError, DictionaryDownloadError, DictionaryValidationError) as exc:
+            return {"status": "error", "message": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - 避免把底层路径或堆栈回传给浏览器
+            logger.error("Wordle WebUI 下载外置词典失败: %s", exc, exc_info=True)
+            return {"status": "error", "message": "下载外置词典失败，请查看插件日志"}
+
 
 def register_dictionary_web_apis(context, plugin) -> None:
     """由 WordlePlugin.__init__ 调用；测试替身没有该能力时安全跳过。"""
@@ -94,6 +129,8 @@ def register_dictionary_web_apis(context, plugin) -> None:
     for route, handler, methods, desc in [
         (f"{ROUTE_PREFIX}/dictionaries", api.list_dictionaries, ["GET"], "列出可用词典"),
         (f"{ROUTE_PREFIX}/dictionaries/upload", api.upload_dictionary, ["POST"], "上传并校验自定义词典"),
+        (f"{ROUTE_PREFIX}/dictionaries/catalog", api.list_downloadable, ["GET"], "列出专用 Release 可下载词典"),
+        (f"{ROUTE_PREFIX}/dictionaries/download", api.download_dictionary, ["POST"], "下载并安装外置词典"),
     ]:
         try:
             register(route, handler, methods, desc)

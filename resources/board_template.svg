@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Wordle rounded tile mask template</title>
+  <desc>Alpha-mask source for rounded board tiles and keyboard keys. Tinted at runtime using BoardStyle colors.</desc>
+  <rect id="tile-mask" x="0" y="0" width="128" height="128" rx="25.6" ry="25.6" fill="#ffffff"/>
+</svg>

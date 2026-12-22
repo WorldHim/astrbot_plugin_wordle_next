@@ -184,7 +184,7 @@ def test_three_modes_reject_empty_and_unusable_selected_lengths(length_env):
                 ev = _event(f"/{command}", current=command, wake=True)
                 out = await _collect(getattr(inst, handler)(ev))
                 assert len(out) == 1 and not inst._games
-                assert ("至少启用一个词典" in (out[0].get_plain_text() or "")) or ("没有可开局的已选长度" in (out[0].get_plain_text() or ""))
+                assert ("未选择可用词典" in (out[0].get_plain_text() or "")) or ("没有可开局的已选长度" in (out[0].get_plain_text() or ""))
             finally:
                 await inst.terminate()
         # Absurdle 单个候选词池即使显式 -l 也拒绝，正常两候选可开局。

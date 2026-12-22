@@ -1,0 +1,69 @@
+name: Publish ECDICT dictionary assets
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/build_ecdict_dicts.py"
+      - ".github/workflows/publish-dicts.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-dicts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download fixed ECDICT snapshot
+        run: |
+          mkdir -p dist/dicts
+          curl -fL --retry 3 -o dist/ecdict.csv \
+            "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/ecdict.csv"
+          echo "d1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc  dist/ecdict.csv" | sha256sum -c -
+
+      - name: Build eight dictionaries and manifest
+        run: |
+          python scripts/build_ecdict_dicts.py \
+            --input dist/ecdict.csv \
+            --out-dir dist/dicts \
+            --page-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/dict-assets"
+
+      - name: Verify manifest hashes and expected files
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("dist/dicts")
+          manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest["release"] == "dict-assets"
+          names = [d["name"] for d in manifest["dicts"]]
+          assert names == ["zk", "gk", "ky", "cet4", "cet6", "toefl", "ielts", "gre"], names
+          for item in manifest["dicts"]:
+              data = (root / item["filename"]).read_bytes()
+              assert len(data) == item["size"], item["name"]
+              assert hashlib.sha256(data).hexdigest() == item["sha256"], item["name"]
+          print("manifest and 8 dictionary hashes verified")
+          PY
+
+      - name: Publish assets to dedicated dict-assets Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view dict-assets >/dev/null 2>&1; then
+            gh release create dict-assets \
+              --title "Wordle ECDICT 词典资源" \
+              --notes "本 Release 专门存放 Wordle v3 的外置 ECDICT 词典与 manifest.json。固定 tag 为 dict-assets，每次由 Publish ECDICT dictionary assets workflow 原地更新附件；不承载插件源码归档或插件版本说明。" \
+              --latest=false
+          fi
+          gh release upload dict-assets dist/dicts/manifest.json \
+            dist/dicts/zk.json dist/dicts/gk.json dist/dicts/ky.json dist/dicts/cet4.json \
+            dist/dicts/cet6.json dist/dicts/toefl.json dist/dicts/ielts.json dist/dicts/gre.json --clobber
