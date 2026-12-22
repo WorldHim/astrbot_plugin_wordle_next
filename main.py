@@ -10,7 +10,7 @@ from io import BytesIO
 
 import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, MessageEventResult, filter
 from astrbot.api.star import Context, Star
 
 from .config import _RANGES, PluginConfig
@@ -23,6 +23,7 @@ from .data_source import (
     words_of_length,
 )
 from .engine import Absurdle, GuessResult, Wordle, apply_hint_forced
+from .input_rules import classify_input, parse_guess
 from .render import (
     MODE_KEYS,
     BoardStyle,
@@ -36,7 +37,7 @@ HELP_TEXT = (
     "🎯 Wordle 指令帮助\n"
     "/wordle [-l 长度] [-d 词典]：开局\n"
     "/absurdle [-l 长度] [-s easy|normal|hard]：对抗式无限猜词\n"
-    "/guess <单词>：提交猜测\n"
+    "/guess <单词>：提交猜测（也可在开局后直接发送英文单词）\n"
     "/hint：获取棋盘提示\n"
     "/dailyword：今日挑战（每人每日一次）\n"
     "/dailyword reset：管理员重置今日进度\n"
@@ -167,6 +168,8 @@ class WordlePlugin(Star):
     @filter.command("wordle", alias={"猜词", "wd"})
     async def cmd_wordle(self, event: AstrMessageEvent):
         """开始游戏，支持使用 -l 参数定义长度(3~8)，使用 -d 配置词典"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         session_id = event.get_session_id()
         text = event.message_str.strip()
         if re.search(r"\bhelp\b", text, re.I):
@@ -201,12 +204,14 @@ class WordlePlugin(Star):
             is_valid=legal_word,
         )
         yield await self._open_game(
-            event, session_id, game, style_key="normal", text="🎯 战局已开！\n/g <单词> 开猜"
+            event, session_id, game, style_key="normal", text=f"🎯 战局已开！\n直接发送 {length} 位英文单词开猜"
         )
 
     @filter.command("dailyword", alias={"今日词汇", "dw"})
     async def cmd_dailyword(self, event: AstrMessageEvent):
         """今日词汇每日挑战（每用户每天一次，北京时间 daily_reset_hour 时刻重置）"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         text = event.message_str.strip()
 
         # /dailyword reset：管理员重置每日进度
@@ -255,12 +260,14 @@ class WordlePlugin(Star):
             is_daily=True,
             date_key=date_key,
             style_key="daily",
-            text="📅 今日挑战开始！\n/g <单词> 猜词",
+            text=f"📅 今日挑战开始！\n直接发送 {game.length} 位英文单词猜词",
         )
 
     @filter.command("absurdle", alias={"wd_a"})
     async def cmd_absurdle(self, event: AstrMessageEvent):
         """对抗式无限猜词：不预设答案，每猜一次保留最不利的候选子集"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         session_id = event.get_session_id()
         text = event.message_str.strip()
 
@@ -294,15 +301,35 @@ class WordlePlugin(Star):
             session_id,
             game,
             style_key="absurdle",
-            text=f"♾️ Absurdle 对抗式开局！\n单词候选数：{len(candidates)} \n/g <单词> 开猜",
+            text=f"♾️ Absurdle 对抗式开局！\n单词候选数：{len(candidates)} \n直接发送 {length} 位英文单词开猜",
         )
 
     @filter.command("guess", alias={"g"})
     async def cmd_guess(self, event: AstrMessageEvent):
         """提交你的猜测结果，成功提交将无缝刷新全局计时器"""
-        parts = event.message_str.strip().split(maxsplit=1)
+        raw = event.message_obj.message_str
+        if classify_input(raw) != "command":
+            return
+        parts = raw.strip().split(maxsplit=1)
         word = parts[1].strip() if len(parts) > 1 else None
         async for result in self._submit_guess(event, event.get_session_id(), word):
+            yield result
+
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=10)
+    async def automatic_guess(self, event: AstrMessageEvent):
+        """开局后接收本会话的裸英文词，不等待 @ 或唤醒前缀。"""
+        if event.get_self_id() and event.get_self_id() == event.get_sender_id():
+            return
+        word = parse_guess(event.message_obj.message_str)
+        session_id = event.get_session_id()
+        game_info = self._games.get(session_id)
+        if word is None or game_info is None or len(word) != game_info.game.length:
+            return
+        async for result in self._submit_guess(event, session_id, word):
+            if isinstance(result, MessageEventResult) and result.chain:
+                result.stop_event()
+                event.should_call_llm(True)
+                event.stop_event()
             yield result
 
     async def _submit_guess(
@@ -353,6 +380,8 @@ class WordlePlugin(Star):
     @filter.command("hint")
     async def cmd_hint(self, event: AstrMessageEvent):
         """提取基于当前棋盘的进度提示线索"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         session_id = event.get_session_id()
         game_info = self._games.get(session_id)
         if game_info is None:
@@ -394,6 +423,8 @@ class WordlePlugin(Star):
     @filter.command("stop_game")
     async def cmd_stop(self, event: AstrMessageEvent):
         """强制注销并解密当前游戏面板（仅管理员可用）"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         if not event.is_admin():
             yield event.plain_result("仅管理员可强制结束游戏。")
             return
@@ -417,6 +448,8 @@ class WordlePlugin(Star):
     @filter.command("wordcloud", alias={"词云", "wc"})
     async def cmd_wordcloud(self, event: AstrMessageEvent):
         """生成当前会话已猜测单词的词云。"""
+        if classify_input(event.message_obj.message_str) != "command":
+            return
         yield await _render_reply(
             event,
             generate_wordcloud,
