@@ -4,3 +4,10 @@ __pycache__/
 *.db-wal
 # 本地开发配置（含本机绝对路径）
 pyrightconfig.json
+tests/_scratch/
+.qa/
+.tmp/
+.probe/
+.evidence-tests/
+pytest-cache-files-*/
+data/
