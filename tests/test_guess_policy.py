@@ -70,19 +70,20 @@ def test_daily_and_absurdle_use_all_configured_dictionaries(wordle_env, monkeypa
             finally:
                 await inst.terminate()
         # 未启用的词典即便仍在内存缓存里，也不能进入勾选集合的答案池。
-        for command in ("wordle", "dailyword", "absurdle -l 5"):
-            inst = main.WordlePlugin(SimpleNamespace(), Cfg(default_dict=["CET4"]))
+        for command in ("wordle", "dailyword", "absurdle -l 5", "wordle -l 5"):
+            inst = main.WordlePlugin(
+                SimpleNamespace(),
+                Cfg(default_dict=["CET4"], default_length=[4, 5]),
+            )
             try:
                 ev = _event(f"/{command}", current=command, wake=True)
                 out = await _collect(
-                    inst.cmd_wordle(ev) if command == "wordle" else inst.cmd_dailyword(ev) if command == "dailyword" else inst.cmd_absurdle(ev)
+                    inst.cmd_wordle(ev) if command in ("wordle", "wordle -l 5") else inst.cmd_dailyword(ev) if command == "dailyword" else inst.cmd_absurdle(ev)
                 )
-                assert len(out) == 1
-                text = out[0].get_plain_text() or ""
-                if command == "wordle":
-                    assert not inst._games and "CET4" in text and "不存在长度为" in text
-                else:
-                    assert not inst._games
+                assert len(out) >= 1
+                text = "\n".join(r.get_plain_text() or "" for r in out)
+                assert not inst._games
+                assert "CET4" in text or "没有可开局的已选长度" in text or "不存在长度为" in text or "已选词典中没有长度为" in text
             finally:
                 await inst.terminate()
 
@@ -174,10 +175,12 @@ def test_default_wordle_uses_only_selected_dictionaries(wordle_env, monkeypatch)
                 assert len(out) == 1 and not inst._games
             finally:
                 await inst.terminate()
-        # 选择不存在的词典也不会悄悄退回 CET4。
-        inst = main.WordlePlugin(SimpleNamespace(), Cfg(default_dict=["missing"]))
+        # 选择不存在的词典也不会悄悄退回 CET4；Absurdle 显式 -l 也不应误用未选词典。
+        inst = main.WordlePlugin(
+            SimpleNamespace(), Cfg(default_dict=["missing"], default_length=[5])
+        )
         try:
-            for command in ("wordle", "dailyword", "absurdle -l 5"):
+            for command in ("wordle", "dailyword", "absurdle", "absurdle -l 5"):
                 ev = _event(f"/{command}", current=command, wake=True)
                 out = await _collect(
                     inst.cmd_wordle(ev)

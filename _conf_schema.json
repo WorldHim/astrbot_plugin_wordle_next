@@ -7,11 +7,12 @@
         "default": 300
     },
     "default_length": {
-        "description": "默认单词长度",
-        "hint": "不带 -l 参数开局时使用的单词长度（3~最大长度）",
-        "type": "int",
-        "slider": {"min": 3, "max": 8, "step": 1},
-        "default": 5
+        "description": "启用单词长度（可多选）",
+        "hint": "不带 -l 参数开局时，从勾选且当前词典有可作答案词的长度中等概率随机；经典、每日挑战与 Absurdle 都生效。每个长度还须不超过最大长度（Absurdle 至少需要 2 个候选）。显式使用 -l 可临时指定其它允许长度。",
+        "type": "list",
+        "options": [3, 4, 5, 6, 7, 8, 9, 10],
+        "labels": ["3", "4", "5", "6", "7", "8", "9", "10"],
+        "default": [5]
     },
     "max_length": {
         "description": "单词最大长度",

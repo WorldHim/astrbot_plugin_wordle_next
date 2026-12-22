@@ -9,6 +9,7 @@ from astrbot.api import logger
 from .render import DEFAULT_COLOR_SCHEME
 
 DEFAULT_DICTS = ["CET4"]
+DEFAULT_LENGTHS = [5]
 
 _RANGES: dict[str, tuple[float, float]] = {
     "timeout": (5, 1800),
@@ -24,12 +25,42 @@ class PluginConfig(BaseModel):
 
     timeout: int = Field(300)
     max_length: int = Field(8)
-    default_length: int = Field(5)
+    default_length: list[int] = Field(default_factory=lambda: list(DEFAULT_LENGTHS))
     default_dict: list[str] = Field(default_factory=lambda: list(DEFAULT_DICTS))
     daily_reset_hour: int = Field(4)
     wordcloud_max_words: int = Field(50)
     hint_forced_ratio: float = Field(0.5)
     color_scheme: dict = Field(default_factory=lambda: copy.deepcopy(DEFAULT_COLOR_SCHEME))
+
+    @field_validator("default_length", mode="before")
+    @classmethod
+    def _normalize_default_length(cls, v):
+        """多选默认长度：兼容旧版单个整数，只接受 3~10 的整数，去重排序。"""
+        if v is None:
+            return list(DEFAULT_LENGTHS)
+        if isinstance(v, bool):
+            logger.warning("Wordle 配置 default_length=%r 不是整数或整数列表，已回退默认 5", v)
+            return list(DEFAULT_LENGTHS)
+        if isinstance(v, int):
+            v = [v]
+        if not isinstance(v, (list, tuple)):
+            logger.warning("Wordle 配置 default_length=%r 不是整数或整数列表，已回退默认 5", v)
+            return list(DEFAULT_LENGTHS)
+        lengths: set[int] = set()
+        for raw in v:
+            # JSON 数字与 WebUI 值都是 int；仅显式接受不带小数的整数，布尔值不算。
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                logger.warning("Wordle 配置 default_length 包含非整数项 %r，已忽略该项", raw)
+                continue
+            if not 3 <= raw <= 10:
+                logger.warning("Wordle 配置 default_length 包含越界长度 %r，须在 3~10 之间，已忽略该项", raw)
+                continue
+            lengths.add(raw)
+        if not lengths and v:
+            logger.warning("Wordle 配置 default_length=%r 没有有效长度，已回退默认 5", v)
+            return list(DEFAULT_LENGTHS)
+        # 用户明确清空选择时保留 []，由开局提示至少勾选一个长度，不静默改用默认值。
+        return sorted(lengths)
 
     @field_validator("default_dict", mode="before")
     @classmethod
@@ -92,13 +123,24 @@ class PluginConfig(BaseModel):
     @model_validator(mode="after")
     def _clamp_after(self):
         """真正的交叉约束：default_length 依赖 max_length（此时两者均已钳好）。"""
-        if not (3 <= self.default_length <= self.max_length):
+        valid = sorted({length for length in self.default_length if 3 <= length <= self.max_length})
+        if not valid:
             old = self.default_length
-            self.default_length = min(max(self.default_length, 3), self.max_length)
+            if old:
+                self.default_length = list(DEFAULT_LENGTHS)
+                logger.warning(
+                    "Wordle 配置 default_length=%r 与 max_length=%s 交叉冲突，已回退默认 %s",
+                    old,
+                    self.max_length,
+                    list(DEFAULT_LENGTHS),
+                )
+        elif valid != self.default_length:
+            old = self.default_length
+            self.default_length = valid
             logger.warning(
-                "Wordle 配置 default_length=%s 与 max_length=%s 交叉冲突，已修正为 %s",
+                "Wordle 配置 default_length=%r 与 max_length=%s 交叉冲突，已修正为 %r",
                 old,
                 self.max_length,
-                self.default_length,
+                valid,
             )
         return self

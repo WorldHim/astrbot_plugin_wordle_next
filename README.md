@@ -13,6 +13,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 - **可猜但不作答案**：自定义词条新增 `"可作答案": false`。这类词形可用于猜测，但不会进入经典随机抽题、每日挑战或 Absurdle 的候选答案池；省略该字段时默认可作答案，旧词典无需修改。
 - **可选高中英语词表**：提供 [gaokao3500 词表](examples/custom_dict/README.md) 及可复现的 [生成脚本](scripts/build_gaokao_dict.py)，依据开放词库 ECDICT 的 `gk` 标签整理。词表不内置、不改变默认词典，也明确不是官方 3500 词定稿；规则变形中仅可猜测的词形以 `"可作答案": false` 标记，不规则变形和有独立常用词义的规则变形保留为答案，每个例外在生成器中登记理由。来源快照、许可、统计和局限见[词表说明](examples/custom_dict/README.md)。
 - **词典多选**：`default_dict` 配置改为可多选的下拉列表。勾选的词典同时限定默认 `/wordle`、每日挑战和 Absurdle 的答案池与可猜词形；仍可用 `/wordle -d <词典名>` 临时选择任意已加载词典，不受多选配置限制。升级时旧版单字符串配置会自动迁移为只含该词典的列表。
+- **默认长度可多选随机**：`default_length` 改为可多选的下拉列表（默认 `[5]`）。经典 Wordle、每日挑战与 Absurdle 在未指定 `-l` 时，从已勾选且该长度有足够可作答案词的长度中等概率随机（普通与每日至少 1 个，Absurdle 至少 2 个）；不按词数加权。显式 `-l 长度` 固定指定长度，兼容旧版单个整数配置。没有可开局的已选长度时明确提示，不会静默改用未勾选长度。
 - **WebUI 上传词典**：插件新增「词典管理」页面（`views/dictionaries`）。在 AstrBot 管理面板选择文件后，服务端按与本地文件相同的规则完整校验；通过后原子保存到 `wordle_data/custom_dict/` 并立即刷新词典缓存，页面显示词条数、可作答案数与仅猜测形数。同名可在校验通过后替换，校验失败或写入失败不会破坏原词典；成功后新词典出现在配置下拉列表中。
 
 ### 修复与稳定性
@@ -25,7 +26,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 
 - **共享猜词流程**：抽取纯文本输入分类规则和统一的 `_submit_guess` 提交流程，`/guess` 与直接猜词共用校验、计时与结算，避免不同入口行为分叉。
 - **隔离测试与回归覆盖**：测试使用临时 SQLite 副本和独立插件数据目录，不写入内置词库；覆盖显式猜词、开局后直接猜词、各模式监听与猜词限制、自定义词典多释义、仅猜测形、损坏文件处理、多选词典作用域、WebUI 上传校验与失败回滚，以及结果交付且不触发默认回复等路径。八套测试均可离线运行。
-- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、WebUI 上传与重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [更新日志](CHANGELOG.md)；当前版本为 `2.1.0`，在元数据作者信息中补充 `WorldHim`。
+- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、WebUI 上传与重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [更新日志](CHANGELOG.md)；当前版本为 `2.2.0`，在元数据作者信息中补充 `WorldHim`。
 
 ![玩法示例](https://raw.githubusercontent.com/ColumbinaNeko/astrbot_plugin_wordle_beta/master/example.jpg)
 
@@ -49,7 +50,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
   - `中释` 可以省略、写一个字符串，或写多个释义的非空字符串数组（按顺序用 `；` 连接展示）。`可作答案: false` 的词形可以猜，但不会作为答案被抽出；省略时默认可作答案。
   - 用 `/wordle -d <文件名>` 调用；完整语法、校验提示、WebUI 上传方式和重载说明见 [自定义词典说明](docs/custom_dict.md)。
 - **半程援助**：猜测到一定程度未定位到任何正确字母时，`/hint` 可随机亮出一个该位置的正确字母
-- **每日挑战**：每天每用户以 `/dailyword` 限玩一次（默认 UTC+8 凌晨 4:00 刷新）
+- **每日挑战**：每天每用户以 `/dailyword` 限玩一次（默认 UTC+8 凌晨 4:00 刷新）；未传 `-l` 时也从配置中勾选且可开局的长度随机
 
 ### 直接猜词
 
@@ -78,7 +79,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 |                |         | `-d <词典>` | 可选，默认使用配置勾选的全部词典 | `/wordle -d TOEFL`  |
 | `/wordle help` | —       | —         | （独立）输出帮助      | `/wordle help`      |
 | `/absurdle`    | wd_a    | （无）       | 对抗式无限猜词       | `/absurdle`         |
-|                |         | `-l <长度>` | 可选，默认 5       | `/absurdle -l 6`    |
+|                |         | `-l <长度>` | 可选，未指定时从勾选长度随机 | `/absurdle -l 6`    |
 |                |         | `-s <难度>` | 可选，默认`normal` | `/absurdle -s hard` |
 | `/dailyword`   | 今日词汇、dw | （无）       | 每日挑战，每人每天一次   | `/dailyword`        |
 |                |         | `reset`   | （管理）重置今日进度    | `/dailyword reset`  |
@@ -95,7 +96,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 | 配置项                   | 类型     | 默认值  | 说明              |
 |-----------------------|--------|------|-----------------|
 | `timeout`             | int    | 300  | 普通局无操作超时秒数      |
-| `default_length`      | int    | 5    | 默认单词长度          |
+| `default_length`      | list<int> | `[5]` | 启用长度（可多选）；未指定 `-l` 时三种模式从可用勾选长度等概率随机，旧版整数自动迁移 |
 | `default_dict`        | list<string> | `["CET4"]` | 启用词典（可多选）；同时限定默认普通局、每日挑战与 Absurdle。旧版字符串配置自动迁移 |
 | `max_length`          | int    | 8    | 单词最大长度（6~10）    |
 | `daily_reset_hour`    | int    | 4    | 每日挑战重置时间（UTC+8） |
@@ -126,14 +127,14 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 测试使用临时 SQLite 副本与隔离插件数据目录，不会改动内置词库。安装好 AstrBot 和 `requirements.txt` 的依赖后，在仓库根目录运行：
 
 ```bash
-python -m pytest tests/test_input_rules.py tests/test_guess_commands.py tests/test_guess_entries.py tests/test_guess_policy.py tests/test_pipeline_order.py tests/test_custom_dict.py tests/test_gaokao_dict.py tests/test_dictionary_ui.py -q
+python -m pytest tests/test_input_rules.py tests/test_guess_commands.py tests/test_guess_entries.py tests/test_guess_policy.py tests/test_length_policy.py tests/test_pipeline_order.py tests/test_custom_dict.py tests/test_gaokao_dict.py tests/test_dictionary_ui.py -q
 ```
 
 词表生成器只需要 Python 标准库；重新生成它还需自行下载并校验对应的 ECDICT `ecdict.csv` 快照，原始 CSV 不随仓库分发。命令见[词表说明](examples/custom_dict/README.md)。
 
-## 更新日志
+## 更新日志与版本标签
 
-版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。每个新版本提交并验证后，在本地打注解标签 `v<metadata.yaml 版本>`（当前为 `v2.2.0`）；标签提交前需核对 `metadata.yaml`、CHANGELOG 与标签一致，不自动推送远端。
 
 ## 致谢
 

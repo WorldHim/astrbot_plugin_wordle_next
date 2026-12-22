@@ -27,6 +27,7 @@ from .data_source import (
 )
 from .engine import Absurdle, GuessResult, Wordle, apply_hint_forced
 from .input_rules import classify_input, parse_guess
+from .length_policy import pick_length
 from .render import (
     MODE_KEYS,
     BoardStyle,
@@ -38,8 +39,8 @@ from .wordcloud import generate_wordcloud, record_word
 
 HELP_TEXT = (
     "🎯 Wordle 指令帮助\n"
-    "/wordle [-l 长度] [-d 词典]：开局\n"
-    "/absurdle [-l 长度] [-s easy|normal|hard]：对抗式无限猜词\n"
+    "/wordle [-l 长度] [-d 词典]：开局；省略 -l 时从配置勾选的长度中随机\n"
+    "/absurdle [-l 长度] [-s easy|normal|hard]：对抗式无限猜词；省略 -l 时随机\n"
     "/guess <单词>：提交猜测（也可在开局后直接发送英文单词）\n"
     "/hint：获取棋盘提示\n"
     "/dailyword：今日挑战（每人每日一次）\n"
@@ -131,8 +132,9 @@ def _auto_fix_config(config: AstrBotConfig, cfg: PluginConfig) -> None:
         raw = config.get(key)
         if raw is not None and getattr(cfg, key) != raw:
             fixed[key] = getattr(cfg, key)
-    raw_default = config.get("default_length")
-    if raw_default is not None and cfg.default_length != raw_default:
+    raw_lengths = config.get("default_length")
+    # 旧版整数 5 也需迁移为多选列表 [5]；其它越界项已由 config 归一化。
+    if raw_lengths is not None and cfg.default_length != raw_lengths:
         fixed["default_length"] = cfg.default_length
     # 兼容升级：旧版字符串 default_dict 迁移为 WebUI 多选使用的字符串列表。
     raw_dicts = config.get("default_dict")
@@ -157,7 +159,7 @@ class WordlePlugin(Star):
         _auto_fix_config(config, cfg)
         self._timeout = cfg.timeout
         self._max_length = cfg.max_length
-        self._default_length = cfg.default_length
+        self._default_lengths = cfg.default_length
         self._enabled_dicts = cfg.default_dict
         self._daily_reset_hour = cfg.daily_reset_hour
         self._wordcloud_max_words = cfg.wordcloud_max_words
@@ -192,7 +194,6 @@ class WordlePlugin(Star):
         if len_err:
             yield event.plain_result(len_err)
             return
-        length = parsed_len or self._default_length
 
         if match_d := re.search(r"-d\s+([A-Za-z0-9]+)", text, re.I):
             dictionary = match_d.group(1)
@@ -203,6 +204,12 @@ class WordlePlugin(Star):
                 return
 
         try:
+            if parsed_len is None:
+                length = await asyncio.to_thread(
+                    pick_length, self._default_lengths, dictionary, self._max_length
+                )
+            else:
+                length = parsed_len
             word, meaning = await asyncio.to_thread(random_word, dictionary, length)
         except ValueError as e:
             yield event.plain_result(str(e))
@@ -250,9 +257,15 @@ class WordlePlugin(Star):
             )
             return
 
+        if not self._enabled_dicts:
+            yield event.plain_result("未选择可用词典，请在插件 WebUI 配置中至少启用一个词典。")
+            return
         try:
+            length = await asyncio.to_thread(
+                pick_length, self._default_lengths, self._enabled_dicts, self._max_length
+            )
             word, meaning = await asyncio.to_thread(
-                random_word_all, 3, self._max_length, self._enabled_dicts
+                random_word_all, length, length, self._enabled_dicts
             )
         except ValueError as e:
             yield event.plain_result(str(e))
@@ -287,8 +300,6 @@ class WordlePlugin(Star):
         if len_err:
             yield event.plain_result(len_err)
             return
-        length = parsed_len or self._default_length
-
         if match_s := re.search(r"-s\s+([A-Za-z]+)", text, re.I):
             difficulty = match_s.group(1).lower()
             if difficulty not in ("easy", "normal", "hard"):
@@ -298,7 +309,21 @@ class WordlePlugin(Star):
         if not self._enabled_dicts:
             yield event.plain_result("未选择可用词典，请在插件 WebUI 配置中至少启用一个词典。")
             return
-        candidates = await asyncio.to_thread(words_of_length, self._enabled_dicts, length)
+        try:
+            if parsed_len is None:
+                length = await asyncio.to_thread(
+                    pick_length,
+                    self._default_lengths,
+                    self._enabled_dicts,
+                    self._max_length,
+                    min_candidates=2,
+                )
+            else:
+                length = parsed_len
+            candidates = await asyncio.to_thread(words_of_length, self._enabled_dicts, length)
+        except ValueError as e:
+            yield event.plain_result(str(e))
+            return
         if not candidates:
             yield event.plain_result(
                 f"已选词典中没有长度为 {length} 的可作答案词，请检查词典配置。"
