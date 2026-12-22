@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -26,10 +27,18 @@ fonts_dir = data_dir / "fonts"
 
 
 def _get_data_dir() -> Path:
-    """用户插件数据根目录（自定义词典、统计、词云、运行时数据库都落在这里）。"""
-    return Path(get_astrbot_plugin_data_path()) / "wordle_data"
+    """官方插件数据根目录：data/plugin_data/<插件名>（词典、统计、运行时数据库）。"""
+    return Path(get_astrbot_plugin_data_path()) / PLUGIN_DATA_NAME
 
 
+def _get_legacy_data_dir() -> Path:
+    """旧版共享式数据目录，仅用于一次性兼容迁移；保留原目录供降级 v2 使用。"""
+    return Path(get_astrbot_plugin_data_path()) / LEGACY_DATA_NAME
+
+
+# 与 metadata.yaml 的 name 保持一致；AstrBot 的 StarTools.get_data_dir()/卸载清理均使用该目录名。
+PLUGIN_DATA_NAME = "astrbot_plugin_wordle_next"
+LEGACY_DATA_NAME = "wordle_data"
 words_dir = _get_data_dir()
 _DB_PATH = words_dir / "wordle.db"  # 运行时自建 SQLite，不再内置词条
 _CUSTOM_DIR = _get_data_dir() / "custom_dict"
@@ -219,6 +228,7 @@ def _sync_custom_dicts(conn: sqlite3.Connection) -> list[str]:
 
 def _get_conn() -> sqlite3.Connection:
     """轻量连接：仅建库，不同步自定义词典（同步只在模块加载时执行一次）。"""
+    _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(_DB_PATH))
     conn.row_factory = sqlite3.Row
     _init_db(conn)
@@ -243,6 +253,115 @@ def refresh_custom_dicts() -> list[str]:
             _sync_custom_dicts(conn)
         _dic_list = None
         return get_dic_list()
+
+
+def _copy_file_atomic_if_absent(src: Path, dest_dir: Path, *, suffix: str) -> bool:
+    """复制单个常规文件到 dest_dir，目标已存在则跳过；失败不留下临时文件。"""
+    if not src.is_file() or src.is_symlink():
+        return False
+    dest = dest_dir / src.name
+    if dest.exists():
+        return False
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{src.name}.", suffix=suffix, dir=dest_dir)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out, src.open("rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            os.fsync(out.fileno())
+        if dest.exists():
+            return False
+        os.replace(tmp_path, dest)
+        return True
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def migrate_legacy_data_dir() -> dict:
+    """将旧目录 wordle_data 的用户数据复制到官方插件目录；不覆盖新数据、不删除旧目录。
+
+    只复制 custom_dict/*.json 与 wordle_stats.json；wordle.db 是可重建索引，不复制。
+    单文件失败只记录并继续，旧文件保持不变，下次启动可重试。返回迁移摘要便于日志/测试。
+    """
+    legacy = _get_legacy_data_dir()
+    target = _get_data_dir()
+    report: dict = {
+        "source_dir": str(legacy),
+        "target_dir": str(target),
+        "copied_dicts": [],
+        "skipped_dicts": [],
+        "errors": [],
+        "stats_copied": False,
+        "stats_skipped": False,
+    }
+    with _CUSTOM_LOCK:
+        try:
+            if not legacy.is_dir():
+                return report
+            legacy_custom = legacy / "custom_dict"
+            target_custom = target / "custom_dict"
+            if legacy_custom.is_dir():
+                existing = {
+                    p.name.casefold() for p in target_custom.iterdir()
+                    if p.is_file() and p.name.lower().endswith(".json")
+                } if target_custom.is_dir() else set()
+                for src in sorted(legacy_custom.iterdir(), key=lambda p: p.name):
+                    if not src.is_file() or src.is_symlink() or not src.name.lower().endswith(".json"):
+                        continue
+                    if src.name.startswith("."):
+                        continue  # 上传/恢复过程留下的隐藏临时文件不迁移
+                    if src.name.casefold() in existing:
+                        report["skipped_dicts"].append(src.name)
+                        continue
+                    try:
+                        copied = _copy_file_atomic_if_absent(src, target_custom, suffix=".migrate")
+                    except OSError as exc:
+                        report["errors"].append({"file": src.name, "error": str(exc)})
+                        logger.warning("Wordle 旧词典迁移失败，保留旧文件：%s（%s）", src.name, exc)
+                        continue
+                    if copied:
+                        report["copied_dicts"].append(src.name)
+                        existing.add(src.name.casefold())
+                    else:
+                        report["skipped_dicts"].append(src.name)
+            legacy_stats = legacy / "wordle_stats.json"
+            if legacy_stats.is_file() and not legacy_stats.is_symlink():
+                target_stats = target / "wordle_stats.json"
+                if target_stats.exists():
+                    report["stats_skipped"] = True
+                else:
+                    try:
+                        report["stats_copied"] = _copy_file_atomic_if_absent(
+                            legacy_stats, target, suffix=".migrate"
+                        )
+                    except OSError as exc:
+                        report["errors"].append({"file": legacy_stats.name, "error": str(exc)})
+                        logger.warning("Wordle 旧统计迁移失败，保留旧文件：%s（%s）", legacy_stats.name, exc)
+                    else:
+                        if not report["stats_copied"]:
+                            report["stats_skipped"] = True
+        except OSError as exc:
+            report["errors"].append({"file": "wordle_data", "error": str(exc)})
+            logger.warning("Wordle 读取旧数据目录 %s 失败，跳过迁移：%s", legacy, exc)
+    if report["copied_dicts"] or report["stats_copied"]:
+        logger.info(
+            "Wordle 已把旧目录 wordle_data 中的 %d 份词典%s复制到 %s；旧目录保留",
+            len(report["copied_dicts"]),
+            "和词云统计" if report["stats_copied"] else "",
+            target,
+        )
+    if report["skipped_dicts"] or report["stats_skipped"]:
+        logger.info(
+            "Wordle 旧目录迁移跳过已存在的新数据：%s%s",
+            ", ".join(report["skipped_dicts"]) or "无词典",
+            "；统计文件已存在" if report["stats_skipped"] else "",
+        )
+    return report
 
 
 def _get_dic_list() -> list[str]:

@@ -20,9 +20,9 @@ Wordle v3 不再向仓库提交词典 JSON 或 SQLite 词条库。8 份词典由
 
 ## 安装与开局
 
-**推荐：WebUI 一键下载。** 打开本插件「词典管理」页面的「ECDICT 外置词典」卡片，点击目标词典的「下载并安装」/「更新」。插件会从专用 Release 读取 `manifest.json`、下载对应文件、校验大小与 SHA-256、原子写入 `wordle_data/custom_dict/` 并立即刷新缓存。之后在 AstrBot 插件配置的 `default_dict` 多选列表中勾选启用（默认 `[]`），即可用于 `/wordle`、每日挑战与 Absurdle；或用 `/wordle -d cet4 -l 5` 临时指定已安装词典。
+**推荐：WebUI 一键下载。** 打开本插件「词典管理」页面的「ECDICT 外置词典」卡片，点击目标词典的「下载并安装」/「更新」。插件会从专用 Release 读取 `manifest.json`、下载对应文件、校验大小与 SHA-256、原子写入 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 并立即刷新缓存。之后在 AstrBot 插件配置的 `default_dict` 多选列表中勾选启用（默认 `[]`），即可用于 `/wordle`、每日挑战与 Absurdle；或用 `/wordle -d cet4 -l 5` 临时指定已安装词典。
 
-**离线：手动安装。** 在浏览器打开 [dict-assets Release](https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/tag/dict-assets)，下载 `<词典名>.json`：可用「词典管理 → 上传自定义词典」上传，或复制到 `<AstrBot 根目录>/data/plugin_data/wordle_data/custom_dict/<词典名>.json` 后重启/重载插件。直接改目录后必须重启或重载；WebUI 上传/下载会立即生效。
+**离线：手动安装。** 在浏览器打开 [dict-assets Release](https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/tag/dict-assets)，下载 `<词典名>.json`：可用「词典管理 → 上传自定义词典」上传，或复制到 `<AstrBot 根目录>/data/plugin_data/astrbot_plugin_wordle_next/custom_dict/<词典名>.json` 后重启/重载插件。直接改目录后必须重启或重载；WebUI 上传/下载会立即生效。
 
 词典文件最大 2 MB，八份均低于上限。仓库不预装任何词典；`default_dict` 默认空列表，首次使用请先安装再勾选。
 

@@ -20,6 +20,7 @@ from .data_source import (
     is_valid_guess,
     legal_word,
     meaning_of,
+    migrate_legacy_data_dir,
     random_word,
     random_word_all,
     refresh_custom_dicts,
@@ -170,6 +171,8 @@ class WordlePlugin(Star):
         }
         self._games: dict[str, GameSession] = {}
         self._daily_used: dict[tuple[str, str], str] = {}
+        # 旧数据目录（wordle_data）首次启动时复制到官方插件目录，新数据优先，旧目录保留。
+        migrate_legacy_data_dir()
         mounted = refresh_custom_dicts()
         self._publish_dictionary_options()
         register_dictionary_web_apis(self.context, self)

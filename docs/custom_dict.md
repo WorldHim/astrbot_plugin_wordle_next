@@ -1,6 +1,6 @@
 # 自定义词典语法与使用
 
-Wordle v3 的词典全部是外部文件：`wordle_data/custom_dict/` 下的一个 UTF-8 JSON 文件（无 BOM 或带 BOM 均可）。文件名去掉 `.json` 就是词典名，例如 `school.json` 用 `/wordle -d school` 选择。词典名只能含英文字母、数字（比较时不区分大小写，仅大小写不同的重复文件名会被拒绝）。文件最大 **2 MB**，不接受空词典 `{}`。仓库不内置任何词条库。
+Wordle v3 的词典全部是外部文件：`data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 下的一个 UTF-8 JSON 文件（无 BOM 或带 BOM 均可）。文件名去掉 `.json` 就是词典名，例如 `school.json` 用 `/wordle -d school` 选择。词典名只能含英文字母、数字（比较时不区分大小写，仅大小写不同的重复文件名会被拒绝）。文件最大 **2 MB**，不接受空词典 `{}`。仓库不内置任何词条库。
 
 ### 方式零：在「词典管理」下载 ECDICT 外置词典（推荐）
 
@@ -9,6 +9,10 @@ Wordle v3 的词典全部是外部文件：`wordle_data/custom_dict/` 下的一�
 离线时可在 Release 页面手动下载同名字符串文件并用下方「方式一」上传，或放到词典目录后重启/重载插件。
 
 ## 两种添加方式
+
+### 从旧目录升级（v3.0.0 → v3.0.1）
+
+v3.0.0 及更早版本把数据放在共享式 `data/plugin_data/wordle_data/`。升级到 v3.0.1 后首次启动会检查旧目录：将 `custom_dict/*.json` 与 `wordle_stats.json` 复制到官方插件目录 `data/plugin_data/astrbot_plugin_wordle_next/`。新目录已有同名或仅大小写不同的文件时保留新数据不覆盖；已存在的 `wordle_stats.json` 同样不覆盖；可重建的 `wordle.db` 不复制，启动时会从词典 JSON 重新生成。旧目录及旧文件保留不删除（便于降级 v2），迁移失败只记录 warning 且下次启动重试。确认新目录数据正常后，可自行删除旧 `wordle_data/`。
 
 ### 方式一：在 AstrBot WebUI 上传（推荐）
 
@@ -20,14 +24,14 @@ Wordle v3 的词典全部是外部文件：`wordle_data/custom_dict/` 下的一�
 - 同名文件上传校验通过会替换旧版本，页面会标注「已替换旧版本」；如果已有只差大小写的另一份文件（例如 `School.json` 与 `school.json`），则拒绝上传，避免在 Windows 文件系统上误覆盖。已安装的同名 ECDICT 词典可以通过「词典管理」重新上传覆盖。
 - 成功后页面列出每个词典的词条总数、可作答案词数和仅猜测形数量。新上传的词典可立即用 `/wordle -d 词典名` 开局，并出现在 WebUI 配置的下拉选项中；保存设置触发插件重载后同样保留。
 
-页面要求磁盘上的 `wordle_data/custom_dict/` 目录可写。上传成功后无需手动重载；如果只想调整已选词典的下拉选项而没保存配置，刷新插件配置页即可。
+页面要求磁盘上的 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 目录可写。上传成功后无需手动重载；如果只想调整已选词典的下拉选项而没保存配置，刷新插件配置页即可。
 
 ### 方式二：直接放入文件目录
 
-把文件放到 AstrBot 的**插件数据目录**下的 `wordle_data/custom_dict/`，即：
+把文件放到 AstrBot 的**插件数据目录**下的 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/`，即：
 
 ```text
-<AstrBot 根目录>/data/plugin_data/wordle_data/custom_dict/school.json
+<AstrBot 根目录>/data/plugin_data/astrbot_plugin_wordle_next/custom_dict/school.json
 ```
 
 路径取决于 AstrBot 的部署方式；桌面版或自定义数据目录请以管理面板显示的插件数据目录为准。目录不存在时可以自行创建。**插件启动或重载时读取文件，运行中修改或手工删除文件不会自动生效；改完后请重启 AstrBot 或在管理面板重载插件。**

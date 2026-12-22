@@ -12,10 +12,10 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 - **一词多释**：自定义词典的 `中释` 可为字符串或非空字符串数组。数组逐项去掉首尾空白、按原顺序去重，揭晓时用中文分号 `；` 连接；旧版单字符串和空释义仍然兼容。
 - **可猜但不作答案**：自定义词条新增 `"可作答案": false`。这类词形可用于猜测，但不会进入经典随机抽题、每日挑战或 Absurdle 的候选答案池；省略该字段时默认可作答案，旧词典无需修改。
 - **圆角棋盘与 QWERTY 反馈键盘**：棋盘由 `resources/board_template.png`（SVG 源文件 `resources/board_template.svg`）固定圆角模板渲染，圆角比例 `corner_radius_ratio` 默认 0.2、范围 0~0.5。棋盘图片下方附三行 26 字母键盘（不画 ENTER/退格）：未猜键为中性描边，已猜键按本局最高反馈（正确 > 包含 > 错误）着色且不会因后续灰色降级；提示图与词云不附键盘。
-- **ECDICT 外置词典与专用 Release**：仓库不再内置 `wordle.db` 词条库或提交词典 JSON；`scripts/build_ecdict_dicts.py` 按 ECDICT 的 `zk/gk/ky/cet4/cet6/toefl/ielts/gre` 八个标签生成 8 份词典与 `manifest.json`。确定说明：它们只通过独立固定标签 `dict-assets` 的 GitHub Release 附件发布（附件仅 manifest 与 8 份词典，不随插件版本变化，由 `.github/workflows/publish-dicts.yml` 手动或修改生成器时发布；不承载插件源码归档）。`default_dict` 默认 `[]`，需先在 WebUI「词典管理」下载并勾选启用；也可手动下载附件上传或放入 `wordle_data/custom_dict/`。WebUI 下载会校验大小和 SHA256，失败保留旧词典。
+- **ECDICT 外置词典与专用 Release**：仓库不再内置 `wordle.db` 词条库或提交词典 JSON；`scripts/build_ecdict_dicts.py` 按 ECDICT 的 `zk/gk/ky/cet4/cet6/toefl/ielts/gre` 八个标签生成 8 份词典与 `manifest.json`。确定说明：它们只通过独立固定标签 `dict-assets` 的 GitHub Release 附件发布（附件仅 manifest 与 8 份词典，不随插件版本变化，由 `.github/workflows/publish-dicts.yml` 手动或修改生成器时发布；不承载插件源码归档）。`default_dict` 默认 `[]`，需先在 WebUI「词典管理」下载并勾选启用；也可手动下载附件上传或放入 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/`。WebUI 下载会校验大小和 SHA256，失败保留旧词典。
 - **词典多选**：`default_dict` 配置改为可多选的下拉列表。勾选的词典同时限定默认 `/wordle`、每日挑战和 Absurdle 的答案池与可猜词形；仍可用 `/wordle -d <词典名>` 临时选择任意已加载词典，不受多选配置限制。升级时旧版单字符串配置会自动迁移为只含该词典的列表；仓库不再内置词典，旧内置名如未安装对应外置词典将不可用。
 - **默认长度可多选随机**：`default_length` 改为可多选的下拉列表（默认 `[5]`）。经典 Wordle、每日挑战与 Absurdle 在未指定 `-l` 时，从已勾选且该长度有足够可作答案词的长度中等概率随机（普通与每日至少 1 个，Absurdle 至少 2 个）；不按词数加权。显式 `-l 长度` 固定指定长度，兼容旧版单个整数配置。没有可开局的已选长度时明确提示，不会静默改用未勾选长度。
-- **WebUI 上传词典**：插件新增「词典管理」页面（`views/dictionaries`）。在 AstrBot 管理面板选择文件后，服务端按与本地文件相同的规则完整校验；通过后原子保存到 `wordle_data/custom_dict/` 并立即刷新词典缓存，页面显示词条数、可作答案数与仅猜测形数。同名可在校验通过后替换，校验失败或写入失败不会破坏原词典；成功后新词典出现在配置下拉列表中。
+- **WebUI 上传词典**：插件新增「词典管理」页面（`views/dictionaries`）。在 AstrBot 管理面板选择文件后，服务端按与本地文件相同的规则完整校验；通过后原子保存到 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 并立即刷新词典缓存，页面显示词条数、可作答案数与仅猜测形数。同名可在校验通过后替换，校验失败或写入失败不会破坏原词典；成功后新词典出现在配置下拉列表中。
 
 ### 修复与稳定性
 
@@ -27,7 +27,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 
 - **共享猜词流程**：抽取纯文本输入分类规则和统一的 `_submit_guess` 提交流程，`/guess` 与直接猜词共用校验、计时与结算，避免不同入口行为分叉。
 - **隔离测试与回归覆盖**：测试使用临时空 SQLite 和独立插件数据目录，不依赖仓库内置词库；覆盖显式猜词、开局后直接猜词、各模式监听与猜词限制、自定义词典多释义、仅猜测形、损坏文件处理、多选词典作用域、WebUI 上传/下载校验与失败回滚、圆角键盘渲染，以及结果交付且不触发默认回复等路径。全部测试可离线运行，下载路径使用模拟网络响应。
-- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、WebUI 上传与重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [更新日志](CHANGELOG.md)；当前版本为 `3.0.0`，在元数据作者信息中补充 `WorldHim`。
+- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、WebUI 上传与重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [更新日志](CHANGELOG.md)；当前版本为 `3.0.1`，在元数据作者信息中补充 `WorldHim`。
 
 ![玩法示例](https://raw.githubusercontent.com/ColumbinaNeko/astrbot_plugin_wordle_beta/master/example.jpg)
 
@@ -40,7 +40,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 每次猜测以图片反馈，颜色与经典 Wordle 一致（绿=位置正确 / 黄=字母存在 / 灰=不存在），每日模式改用青蓝/珊瑚配色。
 
 - **外置词典**：不再内置 CET4、CET6、TOEFL、IELTS 等词库；请在「词典管理」安装 ECDICT 外置词典或上传自定义词典
-  - 推荐在 AstrBot 管理面板打开本插件的「词典管理」页面，选择 `.json` 文件上传；校验通过后自动保存并立即生效。也可以直接把 UTF-8 JSON 文件放到插件数据目录的 `wordle_data/custom_dict/`，文件名即词典名（英文字母和数字），随后重启或重载插件：
+  - 推荐在 AstrBot 管理面板打开本插件的「词典管理」页面，选择 `.json` 文件上传；校验通过后自动保存并立即生效。也可以直接把 UTF-8 JSON 文件放到插件数据目录的 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/`，文件名即词典名（英文字母和数字），随后重启或重载插件：
     ```json
     {
       "apple": {"中释": "苹果"},
@@ -116,16 +116,16 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 ## 技术说明
 
 - 拼写校验基于 pyspellchecker 的 `en` 语料库（约 49K 词），词云以 Twitter Logo 为遮罩
-- 词典全部来自插件数据目录 `wordle_data/custom_dict/`（运行时按需建空 SQLite 索引，仓库不分发词条库）。自定义词典在插件启动或重载时扫描替换，**直接修改文件后需重启或重载插件**；通过 WebUI 上传或下载成功立即刷新缓存。WebUI 页面使用 AstrBot 插件页面桥接，需要 AstrBot 4.29 或更新版本
+- 词典全部来自官方插件数据目录 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/`（与 AstrBot `StarTools.get_data_dir()` 约定一致；运行时在该目录按需建空 SQLite `wordle.db` 与 `wordle_stats.json`，仓库不分发词条库）。从 v3.0.0 的旧 `wordle_data/` 升级时，首次启动会把自定义词典与词云统计复制到新目录（不覆盖已有新数据、不复制可重建的 `wordle.db`），旧目录保留供降级 v2，确认迁移成功后可在新目录数据正常时手动删除旧目录。自定义词典在插件启动或重载时扫描替换，**直接修改文件后需重启或重载插件**；通过 WebUI 上传或下载成功立即刷新缓存。WebUI 页面使用 AstrBot 插件页面桥接，需要 AstrBot 4.29 或更新版本
 - 跨词典随机抽词按单词去重，保证抽中概率均等
 
 ## ECDICT 外置词典（专用 Release）
 
 Wordle v3 不再随仓库分发任何词典数据。8 份 ECDICT 标签词典（`zk` 中考、`gk` 高考、`ky` 考研、`cet4`、`cet6`、`toefl`、`ielts`、`gre`）与 `manifest.json` 只放在专用 GitHub Release：固定 tag 为 `dict-assets`（Attachment 地址 `https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/download/dict-assets/`）。该 Release 专门存放词典资源，不承载插件版本源码归档或版本说明。
 
-1. 打开本插件「词典管理」页面，在「ECDICT 外置词典」列表中点击「下载并安装」或「更新」；插件会读取 `manifest.json`、校验文件大小与 SHA256、原子写入 `wordle_data/custom_dict/` 并立即载入。
+1. 打开本插件「词典管理」页面，在「ECDICT 外置词典」列表中点击「下载并安装」或「更新」；插件会读取 `manifest.json`、校验文件大小与 SHA256、原子写入 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 并立即载入。
 2. 打开插件配置页，在 `default_dict` 多选下拉中勾选刚安装的词典并保存；或临时使用 `/wordle -d cet4 -l 5`。
-3. 离线或无法访问 GitHub 时，可在浏览器打开 [该 Release 页面](https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/tag/dict-assets) 手动下载 `<词典名>.json`，用「词典管理」上传，或放到 `wordle_data/custom_dict/` 后重启/重载插件。
+3. 离线或无法访问 GitHub 时，可在浏览器打开 [该 Release 页面](https://github.com/WorldHim/astrbot_plugin_wordle_next/releases/tag/dict-assets) 手动下载 `<词典名>.json`，用「词典管理」上传，或放到 `data/plugin_data/astrbot_plugin_wordle_next/custom_dict/` 后重启/重载插件。
 
 生成器与 ECDICT 来源快照、许可、统计、分类规则与局限见[词表说明](examples/custom_dict/README.md)；在本地从 CSV 重建全部 8 份词典的命令为 `python scripts/build_ecdict_dicts.py --input ecdict.csv --out-dir dist/dicts`。原始 CSV、生成的 JSON 和词典库均不提交仓库。
 
@@ -141,7 +141,7 @@ python -m pytest tests/ --ignore=tests/_scratch -q
 
 ## 更新日志与版本标签
 
-版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。每个新版本提交并验证后，在本地打注解标签 `v<metadata.yaml 版本>`（当前为 `v3.0.0`）；标签提交前需核对 `metadata.yaml`、CHANGELOG 与标签一致，不自动推送远端。
+版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。每个新版本提交并验证后，在本地打注解标签 `v<metadata.yaml 版本>`（当前为 `v3.0.1`）；标签提交前需核对 `metadata.yaml`、CHANGELOG 与标签一致，不自动推送远端。
 
 ## 致谢
 

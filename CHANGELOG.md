@@ -1,5 +1,18 @@
 # 更新日志
 
+## [3.0.1] - 2026-12-22
+
+### 🔧 修复
+
+- 数据目录改为 AstrBot 官方每插件目录 `data/plugin_data/astrbot_plugin_wordle_next/`（与 `metadata.name`、`StarTools.get_data_dir()`、卸载清理约定一致），解决旧共享式 `wordle_data/` 卸载残留和面板插件文件不可见问题
+- 从 v3.0.0 旧 `wordle_data/` 首次启动自动迁移：复制 `custom_dict/*.json` 与 `wordle_stats.json`，不覆盖新目录已有数据、不复制可重建的 `wordle.db`、不删除旧目录；单文件失败只记录 warning 并在下次启动重试，原子写入且幂等
+- 运行时 SQLite 路径改用官方目录下的 `wordle.db`，全新安装自动创建目录后再建库
+
+### 🧪 测试与文档
+
+- 新增 `tests/test_storage_migration.py`：新目录路径、旧数据迁移、保留源目录、新数据优先、大小写冲突、幂等、单文件失败重试与插件启动迁移；全套 `120 passed, 1 skipped`
+- README、词典文档与示例更新为官方路径并说明迁移与旧目录清理方式
+
 ## [3.0.0] - 2026-12-22
 
 ### ✨ 新增

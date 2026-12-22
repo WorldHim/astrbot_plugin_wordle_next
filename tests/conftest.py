@@ -33,17 +33,18 @@ def tmp_path():
 
 @pytest.fixture
 def wordle_env(tmp_path, monkeypatch):
-    """每例独立的自定义词典、统计和内置词库副本，防止污染仓库。"""
+    """每例独立的自定义词典、统计与运行时 SQLite，防止污染仓库和真实数据目录。"""
     for name in list(sys.modules):
         if name == "v2" or name.startswith("v2."):
             sys.modules.pop(name, None)
     ds = importlib.import_module("v2.data_source")
     data_root = tmp_path / "data"
-    custom = data_root / "plugin_data" / "wordle_data" / "custom_dict"
+    custom = data_root / "plugin_data" / ds.PLUGIN_DATA_NAME / "custom_dict"
     custom.mkdir(parents=True)
-    db = tmp_path / "wordle.db"
+    plugin_dir = data_root / "plugin_data" / ds.PLUGIN_DATA_NAME
+    db = plugin_dir / "wordle.db"
     monkeypatch.setattr(ds, "_DB_PATH", db)
-    monkeypatch.setattr(ds, "words_dir", tmp_path)
+    monkeypatch.setattr(ds, "words_dir", plugin_dir)
     monkeypatch.setattr(ds, "get_astrbot_plugin_data_path", lambda: str(data_root / "plugin_data"))
     monkeypatch.setattr(ds, "_CUSTOM_DIR", custom)
     ds._dic_list = None
