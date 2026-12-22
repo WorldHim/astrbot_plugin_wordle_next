@@ -300,7 +300,15 @@ class WordlePlugin(Star):
     @filter.command("guess", alias={"g"})
     async def cmd_guess(self, event: AstrMessageEvent):
         """提交你的猜测结果，成功提交将无缝刷新全局计时器"""
-        session_id = event.get_session_id()
+        parts = event.message_str.strip().split(maxsplit=1)
+        word = parts[1].strip() if len(parts) > 1 else None
+        async for result in self._submit_guess(event, event.get_session_id(), word):
+            yield result
+
+    async def _submit_guess(
+        self, event: AstrMessageEvent, session_id: str, word: str | None
+    ):
+        """按会话提交猜词；仅显式命令传入 None 表示缺少单词参数。"""
         game_info = self._games.get(session_id)
         if game_info is None:
             yield event.plain_result("还没有进行中的战局～")
@@ -315,12 +323,11 @@ class WordlePlugin(Star):
             yield event.plain_result(self._build_result_msg(timed_out_game, timed_out=True))
             return
 
-        parts = event.message_str.strip().split(maxsplit=1)
-        if len(parts) < 2:
+        if word is None:
             yield event.plain_result("请发送 /g <单词>，例如 /g apple")
             return
 
-        word = parts[1].strip().lower()
+        word = word.strip().lower()
         if len(word) != game.length:
             yield event.plain_result(f"单词长度应为 {game.length} 位，请再猜。")
             return
