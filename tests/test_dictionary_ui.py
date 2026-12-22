@@ -35,6 +35,8 @@ def test_upload_valid_saved_refresh_and_catalog(api):
         "/astrbot_plugin_wordle_next/api/dictionaries/upload",
         "/astrbot_plugin_wordle_next/api/dictionaries/catalog",
         "/astrbot_plugin_wordle_next/api/dictionaries/download",
+        "/astrbot_plugin_wordle_next/api/dictionaries/search",
+        "/astrbot_plugin_wordle_next/api/dictionaries/delete",
     }
     before = ds.get_dic_list()
     assert "school" not in before

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -478,6 +479,235 @@ def save_custom_dict(filename: str, raw: bytes) -> dict:
             "name": name, "entries": len(rows), "answerable": answers,
             "guess_only": len(rows) - answers, "replaced": existed,
         }
+
+
+class DictionaryDeleteError(ValueError):
+    """删除词典失败或词典不可删除；消息可安全展示给用户。"""
+
+
+class DictionarySearchError(ValueError):
+    """浏览搜索参数无效或词典不可查询；消息可安全展示给用户。"""
+
+
+def _resolve_installed_dictionary(dict_name: str) -> tuple[str, Path]:
+    """在已载入目录中查找词典文件；只接受 _CUSTOM_DIR 下的直接 .json 常规文件。"""
+    if not isinstance(dict_name, str) or not re.fullmatch(r"[A-Za-z0-9]+", dict_name):
+        raise DictionaryDeleteError("词典名无效：只能包含英文字母和数字")
+    if not _CUSTOM_DIR.is_dir():
+        raise DictionaryDeleteError(f"词典「{dict_name}」不存在或未安装")
+    exact: list[tuple[str, Path]] = []
+    folded: list[tuple[str, Path]] = []
+    for path in _CUSTOM_DIR.iterdir():
+        if (
+            path.is_file()
+            and not path.is_symlink()
+            and not path.name.startswith(".")
+            and path.suffix.lower() == ".json"
+            and re.fullmatch(r"[A-Za-z0-9]+", path.stem)
+        ):
+            if path.stem == dict_name:
+                exact.append((path.stem, path))
+            elif path.stem.casefold() == dict_name.casefold():
+                folded.append((path.stem, path))
+    matches = exact or folded
+    if len(matches) != 1:
+        raise DictionaryDeleteError(f"词典「{dict_name}」不存在或未安装")
+    return matches[0]
+
+
+def delete_custom_dict(dict_name: str) -> dict:
+    """删除已安装的外置/自定义词典文件并重建索引；刷新失败时恢复原文件。
+
+    只删除插件数据目录 custom_dict 下的单个 JSON，不触碰统计与其它词典。
+    """
+    with _CUSTOM_LOCK:
+        name, path = _resolve_installed_dictionary(dict_name)
+        catalog = {item["name"]: item for item in get_dictionary_catalog()}
+        item = catalog.get(name)
+        if item is None:
+            raise DictionaryDeleteError(f"词典「{name}」未成功载入，无法删除")
+        try:
+            original = path.read_bytes()
+        except OSError as exc:
+            raise DictionaryDeleteError(f"读取词典「{name}」失败，未删除：{exc}") from exc
+        restored = False
+        try:
+            os.remove(path)
+            refresh_custom_dicts()
+        except Exception as exc:  # 删除后刷新失败必须尽量恢复，不能留下半删除状态
+            try:
+                _CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.restore.", dir=_CUSTOM_DIR)
+                tmp_path = Path(tmp_name)
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(original)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    os.replace(tmp_path, path)
+                finally:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                refresh_custom_dicts()
+                restored = True
+            except Exception:
+                logger.error("Wordle 删除词典 %s 后恢复原文件失败", name, exc_info=True)
+            if restored:
+                raise DictionaryDeleteError(f"删除词典「{name}」失败，已恢复原词典") from exc
+            raise DictionaryDeleteError(f"删除词典「{name}」失败，请查看插件日志") from exc
+        return {"name": name, "entries": item["entries"], "size": len(original)}
+
+
+def _parse_search_int(value, *, name: str, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool):
+        raise DictionarySearchError(f"{name} 必须是整数")
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if not isinstance(value, int):
+        raise DictionarySearchError(f"{name} 必须是整数")
+    if not minimum <= value <= maximum:
+        raise DictionarySearchError(f"{name} 必须在 {minimum}～{maximum} 之间")
+    return value
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_dictionary_entries(
+    dict_name: str,
+    *,
+    query: str = "",
+    length: int | str | None = None,
+    kind: str = "all",
+    pattern: dict | None = None,
+    page: int | str = 1,
+    page_size: int | str = 50,
+) -> dict:
+    """浏览/搜索指定词典：中英文子串 + 游戏三色反馈模式，支持长度、类型与分页。
+
+    pattern={"guess": "crane", "states": [0, 2, 2, 2, 2]} 时，返回对 guess 会产生
+    完全相同反馈（0=位置正确/绿、1=字母正确但位置不对/黄、2=字母不正确/灰）的词条。
+    """
+    from .engine import _pattern
+
+    if not isinstance(dict_name, str) or not re.fullmatch(r"[A-Za-z0-9]+", dict_name):
+        raise DictionarySearchError("词典名无效：只能包含英文字母和数字")
+    if query is None:
+        query = ""
+    if not isinstance(query, str):
+        raise DictionarySearchError("关键词必须是字符串")
+    query = query.strip()
+    if len(query) > 100:
+        raise DictionarySearchError("关键词过长（最多 100 个字符）")
+
+    effective_length: int | None = None
+    if length not in (None, "", "all", "ALL", "All"):
+        effective_length = _parse_search_int(length, name="length", minimum=3, maximum=10)
+
+    if kind is None or kind == "":
+        kind = "all"
+    if kind not in ("all", "answerable", "guess_only"):
+        raise DictionarySearchError("类型筛选只支持 all、answerable 或 guess_only")
+
+    page_num = _parse_search_int(page, name="page", minimum=1, maximum=10**9)
+    size = _parse_search_int(page_size, name="page_size", minimum=1, maximum=100)
+
+    pattern_out: dict | None = None
+    feedback_guess = ""
+    feedback_states: tuple[int, ...] = ()
+    if pattern not in (None, {}):
+        if not isinstance(pattern, dict):
+            raise DictionarySearchError("反馈模式格式无效")
+        guess = pattern.get("guess")
+        states = pattern.get("states")
+        if not isinstance(guess, str) or not re.fullmatch(r"[A-Za-z]{3,10}", guess):
+            raise DictionarySearchError("反馈模式需要 3～10 个英文字母的完整猜测单词")
+        if not isinstance(states, list) or len(states) != len(guess):
+            raise DictionarySearchError("反馈状态数量必须与猜测单词长度一致")
+        normalized: list[int] = []
+        for value in states:
+            if isinstance(value, bool) or not isinstance(value, int) or value not in (0, 1, 2):
+                raise DictionarySearchError("反馈状态只能是 0（位置正确）、1（字母正确）或 2（字母不正确）")
+            normalized.append(value)
+        feedback_guess = guess.lower()
+        feedback_states = tuple(normalized)
+        if effective_length is not None and effective_length != len(feedback_guess):
+            raise DictionarySearchError(
+                f"长度筛选 {effective_length} 与反馈猜测长度 {len(feedback_guess)} 不一致"
+            )
+        effective_length = len(feedback_guess)
+        pattern_out = {"guess": feedback_guess, "states": normalized}
+
+    with _CUSTOM_LOCK:
+        installed = {item["name"] for item in get_dictionary_catalog()}
+        if dict_name not in installed:
+            # 大小写不敏感的唯一匹配同样接受，响应使用实际词典名。
+            candidates = [name for name in installed if name.casefold() == dict_name.casefold()]
+            if len(candidates) != 1:
+                raise DictionarySearchError(f"词典「{dict_name}」不存在或未安装")
+            dict_name = candidates[0]
+        where = ["dict_name=?"]
+        params: list = [dict_name]
+        if effective_length is not None:
+            where.append("length=?")
+            params.append(effective_length)
+        if kind == "answerable":
+            where.append("answerable=1")
+        elif kind == "guess_only":
+            where.append("answerable=0")
+        if query:
+            needle = f"%{_like_escape(query.lower())}%"
+            where.append("(LOWER(word) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(meaning,'')) LIKE ? ESCAPE '\\')")
+            params.extend([needle, needle])
+        where_sql = " AND ".join(where)
+        order_sql = "ORDER BY LOWER(word), word"
+        with _get_conn() as conn:
+            if pattern_out is None:
+                total = conn.execute(
+                    f"SELECT COUNT(*) FROM custom_words WHERE {where_sql}", params
+                ).fetchone()[0]
+                offset = (page_num - 1) * size
+                rows = conn.execute(
+                    "SELECT word, meaning, length, answerable FROM custom_words "
+                    f"WHERE {where_sql} {order_sql} LIMIT ? OFFSET ?",
+                    [*params, size, offset],
+                ).fetchall()
+            else:
+                candidates = conn.execute(
+                    "SELECT word, meaning, length, answerable FROM custom_words "
+                    f"WHERE {where_sql} {order_sql}",
+                    params,
+                ).fetchall()
+                matched = [
+                    row for row in candidates
+                    if _pattern(feedback_guess, row["word"].lower()) == feedback_states
+                ]
+                total = len(matched)
+                offset = (page_num - 1) * size
+                rows = matched[offset : offset + size]
+    entries = [
+        {
+            "word": row["word"],
+            "meaning": row["meaning"] or "",
+            "length": row["length"],
+            "answerable": bool(row["answerable"]),
+        }
+        for row in rows
+    ]
+    total_pages = max(1, math.ceil(total / size)) if total else 1
+    return {
+        "dictionary": dict_name,
+        "query": query,
+        "length": effective_length,
+        "kind": kind,
+        "pattern": pattern_out,
+        "page": page_num,
+        "page_size": size,
+        "total": total,
+        "total_pages": total_pages,
+        "entries": entries,
+    }
 
 
 def _scope_names(dic_name: str | Sequence[str] | None) -> list[str] | None:

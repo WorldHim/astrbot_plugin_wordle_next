@@ -64,6 +64,7 @@ class GameSession:
     start_ts: float = 0.0
     timer_task: asyncio.Task | None = None
     umo: str = ""
+    dictionary_names: tuple[str, ...] = ()
 
 
 def _get_daily_date_key(reset_hour: int) -> str:
@@ -225,7 +226,9 @@ class WordlePlugin(Star):
             is_valid=lambda w: is_valid_guess(w, dictionary),
         )
         yield await self._open_game(
-            event, session_id, game, style_key="normal", text=f"🎯 战局已开！\n直接发送 {length} 位英文单词开猜"
+            event, session_id, game, style_key="normal",
+            text=f"🎯 战局已开！\n直接发送 {length} 位英文单词开猜",
+            dictionary_names=(dictionary,) if isinstance(dictionary, str) else tuple(dictionary),
         )
 
     @filter.command("dailyword", alias={"今日词汇", "dw"})
@@ -288,6 +291,7 @@ class WordlePlugin(Star):
             date_key=date_key,
             style_key="daily",
             text=f"📅 今日挑战开始！\n直接发送 {game.length} 位英文单词猜词",
+            dictionary_names=tuple(self._enabled_dicts),
         )
 
     @filter.command("absurdle", alias={"wd_a"})
@@ -349,6 +353,7 @@ class WordlePlugin(Star):
             game,
             style_key="absurdle",
             text=f"♾️ Absurdle 对抗式开局！\n单词候选数：{len(candidates)} \n直接发送 {length} 位英文单词开猜",
+            dictionary_names=tuple(self._enabled_dicts),
         )
 
     @filter.command("guess", alias={"g"})
@@ -514,6 +519,21 @@ class WordlePlugin(Star):
         except Exception:
             logger.warning("Wordle 无法同步词典下拉选项，请重载插件后刷新配置页", exc_info=True)
 
+    def dictionaries_in_use(self) -> set[str]:
+        """正在进行的对局所使用的词典名（按 casefold 比较，供删除保护）。
+
+        兼容升级前已存在的旧会话对象：没有 dictionary_names 字段时回退到当前启用集合。
+        """
+        names: set[str] = set()
+        for info in self._games.values():
+            tracked = getattr(info, "dictionary_names", None)
+            if tracked is None:
+                tracked = self._enabled_dicts if info.is_daily or type(info.game).__name__ == "Absurdle" else []
+            for name in tracked:
+                if isinstance(name, str) and name:
+                    names.add(name.casefold())
+        return names
+
     def _check_timeout(self, session_id: str, game_info: GameSession) -> Wordle | Absurdle | None:
         """非每日且已超时则结束并返回 game；未超时或每日挑战返回 None。"""
         if game_info.is_daily:
@@ -532,12 +552,14 @@ class WordlePlugin(Star):
         style_key: str,
         is_daily: bool = False,
         date_key: str = "",
+        dictionary_names: tuple[str, ...] = (),
     ):
         """冲突检查→注册对局会话→渲染开局棋盘；已有在局时返回冲突提示。"""
         if session_id in self._games:
             return event.plain_result(GAME_IN_PROGRESS)
         session = GameSession(
-            game=game, is_daily=is_daily, date_key=date_key
+            game=game, is_daily=is_daily, date_key=date_key,
+            dictionary_names=tuple(dictionary_names),
         )
         if not is_daily:
             session.start_ts = time.time()

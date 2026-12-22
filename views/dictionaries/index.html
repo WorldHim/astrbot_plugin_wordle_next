@@ -15,7 +15,7 @@
     .muted { color:var(--muted); margin:0; }
     .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
     .card h2 { margin:0 0 10px; font-size:1.05rem; }
-    form { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+    #upload-form { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
     input[type="file"] { max-width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
     button { font:inherit; cursor:pointer; border:0; border-radius:8px; padding:9px 20px; background:var(--brand); color:#fff; font-weight:600; }
     [data-theme="dark"] button { color:#131722; }
@@ -38,13 +38,50 @@
     .btn-row { display:flex; align-items:center; gap:8px; justify-content:flex-end; }
     button.secondary { background:transparent; color:var(--brand); border:1px solid var(--line); padding:7px 14px; }
     [data-theme="dark"] button.secondary { color:var(--brand); }
+    button.danger { background:var(--err); }
+    .btn-row button { padding:7px 14px; }
+    .search-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-top:12px; align-items:end; }
+    #search-form { display:block; }
+    .field { display:flex; flex-direction:column; gap:5px; min-width:0; }
+    .field label { font-weight:600; font-size:.92em; }
+    select, input[type="search"], input[type="text"] { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); width:100%; max-width:100%; }
+    input:disabled, select:disabled { opacity:.58; cursor:not-allowed; }
+    .feedback-panel { margin-top:14px; border:1px dashed var(--line); border-radius:10px; padding:12px; }
+    .feedback-panel h3 { margin:0 0 6px; font-size:.98rem; }
+    .feedback-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:8px; }
+    .feedback-controls label { font-weight:600; font-size:.92em; }
+    .feedback-controls input[type="text"] { max-width:220px; }
+    .feedback-tiles { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; min-height:46px; }
+    .feedback-tile { width:46px; height:46px; padding:0; border-radius:8px; font-weight:700; font-size:1.05em; color:#fff; border:2px solid transparent; }
+    [data-theme="dark"] .feedback-tile { color:#fff; }
+    .feedback-tile.state-0 { background:#538d4e; }
+    .feedback-tile.state-1 { background:#b59f3b; }
+    .feedback-tile.state-2 { background:#787c7e; }
+    .feedback-tile:focus-visible { outline:3px solid var(--brand); outline-offset:2px; }
+    .legend { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-top:8px; font-size:.9em; color:var(--muted); }
+    .legend .swatch { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:4px; }
+    .swatch.state-0 { background:#538d4e; }
+    .swatch.state-1 { background:#b59f3b; }
+    .swatch.state-2 { background:#787c7e; }
+    .pagination { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+    #search-state.err { color:var(--err); }
+    td.meaning { white-space:pre-wrap; overflow-wrap:anywhere; min-width:180px; }
+    #delete-status { margin:12px 0 0; overflow-wrap:anywhere; }
+    #delete-status.ok { color:var(--ok); }
+    #delete-status.err { color:var(--err); }
+    .modal-backdrop { position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,.55); }
+    .modal-backdrop[hidden] { display:none; }
+    .modal { width:min(460px,100%); max-height:85vh; overflow:auto; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:18px; box-shadow:0 18px 48px rgba(0,0,0,.35); }
+    .modal h2 { margin:0 0 10px; font-size:1.1rem; }
+    .modal p { white-space:pre-line; overflow-wrap:anywhere; margin:0 0 16px; line-height:1.6; }
+    .modal-actions { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
   </style>
 </head>
 <body>
 <main>
   <header>
     <h1>Wordle 词典管理</h1>
-    <p class="muted">从 Wordle 外置 ECDICT 词典专用 Release 下载词典，或手动上传 UTF-8 JSON 文件；校验通过后保存在插件数据目录的 <code>wordle_data/custom_dict/</code>，并立即载入。</p>
+    <p class="muted">从 Wordle 外置 ECDICT 词典专用 Release 下载词典，或手动上传 UTF-8 JSON 文件；校验通过后保存在插件数据目录的 <code>data/plugin_data/astrbot_plugin_wordle_next/custom_dict/</code>，并立即载入。</p>
   </header>
   <section class="card" aria-labelledby="download-title">
     <h2 id="download-title">ECDICT 外置词典（专用 Release）</h2>
@@ -60,7 +97,7 @@
       </table>
     </div>
     <p id="download-status" role="status" aria-live="polite"></p>
-    <p class="note">无法访问 GitHub 时，可在浏览器打开该 Release 页面手动下载 <code>*.json</code> 附件，再使用下方「上传词典」保存；或直接把文件放入 <code>wordle_data/custom_dict/</code> 后重载插件。安装后记得在本插件配置中勾选启用。</p>
+    <p class="note">无法访问 GitHub 时，可在浏览器打开该 Release 页面手动下载 <code>*.json</code> 附件，再使用下方「上传词典」保存；或直接把文件放入 <code>data/plugin_data/astrbot_plugin_wordle_next/custom_dict/</code> 后重载插件。安装后记得在本插件配置中勾选启用。</p>
   </section>
   <section class="card" aria-labelledby="upload-title">
     <h2 id="upload-title">上传词典</h2>
@@ -76,12 +113,69 @@
     <h2 id="list-title">当前已加载词典</h2>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>词典</th><th>状态</th><th>可作答案</th><th>仅猜测形</th><th>词条总数</th></tr></thead>
-        <tbody id="dict-rows"><tr><td colspan="5">正在加载…</td></tr></tbody>
+        <thead><tr><th>词典</th><th>状态</th><th>可作答案</th><th>仅猜测形</th><th>词条总数</th><th>操作</th></tr></thead>
+        <tbody id="dict-rows"><tr><td colspan="6">正在加载…</td></tr></tbody>
       </table>
     </div>
-    <p class="note">词数按已载入的合法文件统计；无效文件不列出，原因见插件日志。</p>
+    <p id="delete-status" role="status" aria-live="polite"></p>
+    <p class="note">词数按已载入的合法文件统计；无效文件不列出，原因见插件日志。上传的自定义词典与从 Release 下载的词典都可以删除；正在被进行中对局使用的词典需先结束对局。</p>
   </section>
+  <section class="card" aria-labelledby="browse-title">
+    <h2 id="browse-title">浏览与搜索词典</h2>
+    <p class="muted">选择已安装词典，可用英文单词或中文释义搜索；也可以输入试填单词，按游戏的三色反馈筛选候选词。</p>
+    <form id="search-form" novalidate>
+      <div class="search-grid">
+        <div class="field"><label for="search-dictionary">词典</label><select id="search-dictionary" name="dictionary"></select></div>
+        <div class="field"><label for="search-query">关键词（英文或中文）</label><input id="search-query" name="q" type="search" maxlength="100" placeholder="如 apple 或 苹果，留空浏览全部" autocomplete="off"></div>
+        <div class="field"><label for="search-length">长度</label><select id="search-length" name="length"><option value="all">全部长度</option><option value="3">3 个字母</option><option value="4">4 个字母</option><option value="5">5 个字母</option><option value="6">6 个字母</option><option value="7">7 个字母</option><option value="8">8 个字母</option><option value="9">9 个字母</option><option value="10">10 个字母</option></select></div>
+        <div class="field"><label for="search-kind">类型</label><select id="search-kind" name="kind"><option value="all">全部类型</option><option value="answerable">可作答案</option><option value="guess_only">仅猜测形</option></select></div>
+        <div class="field"><label for="search-page-size">每页条数</label><select id="search-page-size" name="page_size"><option value="20">20</option><option value="50" selected>50</option><option value="100">100</option></select></div>
+      </div>
+      <section class="feedback-panel" aria-labelledby="feedback-title">
+        <h3 id="feedback-title">游戏反馈筛选（可选）</h3>
+        <p class="muted" id="feedback-hint">先选择具体长度，再输入该长度的完整试填单词；方块默认灰色，点击可循环切换 灰 → 黄 → 绿。</p>
+        <div class="feedback-controls">
+          <label for="feedback-guess">试填单词</label>
+          <input id="feedback-guess" name="guess" type="text" maxlength="10" placeholder="请先选择具体长度" autocomplete="off" spellcheck="false" disabled>
+          <button id="feedback-reset" type="button" class="secondary">重置反馈</button>
+        </div>
+        <div id="feedback-tiles" class="feedback-tiles" role="group" aria-label="字母反馈状态方块"></div>
+        <div class="legend" aria-label="反馈图例">
+          <span><i class="swatch state-0"></i>绿：位置正确</span>
+          <span><i class="swatch state-1"></i>黄：字母正确但位置不对</span>
+          <span><i class="swatch state-2"></i>灰：字母不正确</span>
+        </div>
+        <p id="feedback-note" class="note" role="status" aria-live="polite"></p>
+        <p class="note">规则与游戏内一致（含重复字母两遍判定：绿色优先，剩余副本才标黄，不会多标黄）。反馈可单独使用，也可与关键词、类型筛选同时生效；中文关键词搜索释义，英文关键词不区分大小写搜索单词或释义。</p>
+      </section>
+      <div class="toolbar">
+        <button id="search-btn" type="submit">搜索</button>
+        <button id="search-reset" type="button" class="secondary">重置全部筛选</button>
+        <span id="search-state" class="muted" role="status" aria-live="polite">请选择词典并搜索。</span>
+      </div>
+    </form>
+    <div class="table-scroll">
+      <table aria-label="词典词条搜索结果">
+        <thead><tr><th>单词</th><th>释义</th><th>长度</th><th>类型</th></tr></thead>
+        <tbody id="result-rows"><tr><td colspan="4">尚未查询。</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pagination">
+      <button id="page-prev" type="button" class="secondary" disabled>上一页</button>
+      <span id="page-info" class="muted" role="status" aria-live="polite"></span>
+      <button id="page-next" type="button" class="secondary" disabled>下一页</button>
+    </div>
+  </section>
+  <div id="confirm-backdrop" class="modal-backdrop" hidden>
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" tabindex="-1">
+      <h2 id="confirm-title">确认删除词典</h2>
+      <p id="confirm-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" type="button" class="secondary">取消</button>
+        <button id="confirm-delete" type="button" class="danger">确认删除</button>
+      </div>
+    </div>
+  </div>
 </main>
 <script>
 (function () {
@@ -96,6 +190,38 @@
   const catalogNote = document.getElementById("catalog-note");
   const catalogRefresh = document.getElementById("catalog-refresh");
   const downloadStatus = document.getElementById("download-status");
+  const deleteStatus = document.getElementById("delete-status");
+  const searchForm = document.getElementById("search-form");
+  const searchDictionary = document.getElementById("search-dictionary");
+  const searchQuery = document.getElementById("search-query");
+  const searchLength = document.getElementById("search-length");
+  const searchKind = document.getElementById("search-kind");
+  const searchPageSize = document.getElementById("search-page-size");
+  const searchBtn = document.getElementById("search-btn");
+  const searchReset = document.getElementById("search-reset");
+  const searchState = document.getElementById("search-state");
+  const resultRows = document.getElementById("result-rows");
+  const pagePrev = document.getElementById("page-prev");
+  const pageNext = document.getElementById("page-next");
+  const pageInfo = document.getElementById("page-info");
+  const feedbackGuess = document.getElementById("feedback-guess");
+  const feedbackTiles = document.getElementById("feedback-tiles");
+  const feedbackReset = document.getElementById("feedback-reset");
+  const feedbackNote = document.getElementById("feedback-note");
+  const confirmBackdrop = document.getElementById("confirm-backdrop");
+  const confirmMessage = document.getElementById("confirm-message");
+  const confirmCancel = document.getElementById("confirm-cancel");
+  const confirmDelete = document.getElementById("confirm-delete");
+  const confirmDialog = confirmBackdrop.querySelector(".modal");
+  let installedItems = [];
+  let enabledNames = [];
+  let feedbackStates = [];
+  let searchPage = 1;
+  let searchSeq = 0;
+  let currentTotalPages = 1;
+  let currentTotal = 0;
+  let pendingDelete = null;
+  let deleteReturnFocus = null;
   if (!bridge) {
     status.textContent = "词典管理页面需要 AstrBot 插件页面环境，请从管理面板打开本插件页面。";
     status.className = "err";
@@ -106,20 +232,27 @@
     status.textContent = text;
     status.className = kind || "";
   }
+  function setDeleteStatus(text, kind) {
+    deleteStatus.textContent = text;
+    deleteStatus.className = kind || "";
+  }
   function cell(text, tag) {
     const td = document.createElement(tag || "td");
     td.textContent = String(text);
     return td;
   }
   function render(data) {
+    installedItems = (data && data.dictionaries) || [];
+    enabledNames = (data && Array.isArray(data.selected)) ? data.selected : [];
     rows.replaceChildren();
-    const items = (data && data.dictionaries) || [];
+    const items = installedItems;
     if (!items.length) {
       const tr = document.createElement("tr");
       const td = cell("暂无可用词典");
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
+      syncSearchDictionaries();
       return;
     }
     for (const item of items) {
@@ -131,8 +264,21 @@
       name.append(tag);
       tr.append(name, cell("已安装"), cell(item.answerable),
                 cell(item.guess_only), cell(item.entries));
+      const actionCell = cell("");
+      const btnRow = document.createElement("div");
+      btnRow.className = "btn-row";
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "danger";
+      delBtn.textContent = "删除";
+      delBtn.setAttribute("aria-label", "删除词典 " + item.name);
+      delBtn.addEventListener("click", function () { deleteOne(item, delBtn); });
+      btnRow.append(delBtn);
+      actionCell.append(btnRow);
+      tr.append(actionCell);
       rows.append(tr);
     }
+    syncSearchDictionaries();
   }
   async function refresh() {
     try {
@@ -148,7 +294,7 @@
       rows.replaceChildren();
       const tr = document.createElement("tr");
       const td = cell("加载词典列表失败：" + (error.message || error));
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
       return null;
@@ -162,6 +308,176 @@
   function setDownloadStatus(text, kind) {
     downloadStatus.textContent = text;
     downloadStatus.className = kind || "";
+  }
+  const FEEDBACK_LABELS = { 0: "位置正确", 1: "字母正确但位置不对", 2: "字母不正确" };
+  const FEEDBACK_CYCLE = [2, 1, 0]; // 默认灰，点击循环 灰→黄→绿→灰
+  function feedbackLength() {
+    const value = searchLength.value;
+    return value === "all" ? null : Number(value);
+  }
+  function resetFeedback() {
+    feedbackGuess.value = "";
+    feedbackStates = [];
+    renderFeedback();
+  }
+  function renderFeedback() {
+    const len = feedbackLength();
+    feedbackTiles.replaceChildren();
+    feedbackNote.textContent = "";
+    if (!len) {
+      feedbackGuess.value = "";
+      feedbackGuess.disabled = true;
+      feedbackGuess.placeholder = "请先选择具体长度";
+      return;
+    }
+    feedbackGuess.disabled = false;
+    feedbackGuess.placeholder = "输入 " + len + " 位英文试填词，如 " + (len === 5 ? "crane" : "a".repeat(len));
+    if (feedbackGuess.value.length > len) {
+      feedbackGuess.value = feedbackGuess.value.slice(0, len);
+    }
+    const raw = feedbackGuess.value;
+    if (!raw) { feedbackStates = []; }
+    while (feedbackStates.length < len) { feedbackStates.push(2); }
+    feedbackStates = feedbackStates.slice(0, len);
+    for (let i = 0; i < len; i++) {
+      const letter = raw.charAt(i);
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "feedback-tile state-" + feedbackStates[i];
+      tile.dataset.index = String(i);
+      tile.textContent = letter ? letter.toUpperCase() : "·";
+      tile.setAttribute("aria-label", "第 " + (i + 1) + " 格" + (letter ? " " + letter.toUpperCase() : "") + "：" + FEEDBACK_LABELS[feedbackStates[i]]);
+      tile.title = "第 " + (i + 1) + " 格 · " + FEEDBACK_LABELS[feedbackStates[i]] + "（点击切换）";
+      tile.disabled = !letter;
+      tile.addEventListener("click", function () {
+        if (!letter) { return; }
+        const next = feedbackStates[i] === 2 ? 1 : feedbackStates[i] === 1 ? 0 : 2;
+        feedbackStates[i] = next;
+        renderFeedback();
+      });
+      feedbackTiles.append(tile);
+    }
+    if (raw && !/^[A-Za-z]+$/.test(raw)) {
+      feedbackNote.textContent = "试填单词只能包含英文字母。";
+    } else if (raw && raw.length !== len) {
+      feedbackNote.textContent = "还需输入 " + (len - raw.length) + " 个字母（需要 " + len + " 位完整单词）。";
+    }
+  }
+  let searchDictionaryInitialized = false;
+  function syncSearchDictionaries() {
+    const previous = searchDictionaryInitialized ? searchDictionary.value : "";
+    const names = installedItems.map(function (item) { return item.name; });
+    searchDictionary.replaceChildren();
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      searchDictionary.append(option);
+    }
+    let next = "";
+    if (names.includes(previous)) { next = previous; }
+    else {
+      const enabled = enabledNames.find(function (name) { return names.includes(name); });
+      next = enabled || names[0] || "";
+    }
+    if (next) { searchDictionary.value = next; }
+    const empty = !names.length;
+    searchDictionary.disabled = empty;
+    searchQuery.disabled = empty;
+    searchLength.disabled = empty;
+    searchKind.disabled = empty;
+    searchPageSize.disabled = empty;
+    searchBtn.disabled = empty;
+    searchReset.disabled = empty;
+    if (empty) {
+      searchState.textContent = "暂无已安装词典，请先下载或上传词典。";
+      searchState.className = "muted";
+      resultRows.replaceChildren();
+      const tr = document.createElement("tr");
+      const td = cell("暂无已安装词典"); td.colSpan = 4; tr.append(td); resultRows.append(tr);
+      currentTotalPages = 1; currentTotal = 0; pageInfo.textContent = "";
+      pagePrev.disabled = true; pageNext.disabled = true;
+    } else if (!searchDictionaryInitialized) {
+      searchState.textContent = "已选择词典，可浏览全部词条或输入条件搜索。";
+    }
+    searchDictionaryInitialized = true;
+  }
+  function buildSearchBody() {
+    const body = {
+      dictionary: searchDictionary.value,
+      q: searchQuery.value.trim(),
+      length: searchLength.value === "all" ? null : Number(searchLength.value),
+      kind: searchKind.value,
+      page: searchPage,
+      page_size: Number(searchPageSize.value),
+    };
+    const guess = feedbackGuess.value.trim();
+    if (guess) {
+      const len = feedbackLength();
+      if (!len) { throw new Error("使用反馈筛选前请先选择具体长度。"); }
+      if (!/^[A-Za-z]+$/.test(guess) || guess.length !== len) {
+        throw new Error("试填单词必须是 " + len + " 位完整英文字母。");
+      }
+      body.pattern = { guess: guess.toLowerCase(), states: feedbackStates.slice() };
+    }
+    return body;
+  }
+  function renderResults(data) {
+    resultRows.replaceChildren();
+    currentTotal = data.total; currentTotalPages = data.total_pages;
+    const entries = data.entries || [];
+    const paging = "第 " + data.page + " / " + data.total_pages + " 页 · 共 " + data.total + " 条";
+    pageInfo.textContent = paging;
+    pagePrev.disabled = data.page <= 1;
+    pageNext.disabled = data.page >= data.total_pages;
+    if (!entries.length) {
+      const tr = document.createElement("tr");
+      const td = cell("没有符合条件的词条。"); td.colSpan = 4; tr.append(td); resultRows.append(tr);
+    }
+    for (const entry of entries) {
+      const tr = document.createElement("tr");
+      const meaning = cell(entry.meaning || "（无释义）");
+      meaning.className = "meaning";
+      tr.append(cell(entry.word), meaning, cell(entry.length), cell(entry.answerable ? "可作答案" : "仅猜测形"));
+      resultRows.append(tr);
+    }
+    const cond = ["词典 " + data.dictionary, "关键词：" + (data.query || "（无）")];
+    if (data.length != null) { cond.push("长度 " + data.length); }
+    if (data.kind === "answerable") { cond.push("可作答案"); }
+    if (data.kind === "guess_only") { cond.push("仅猜测形"); }
+    if (data.pattern) { cond.push("反馈 " + data.pattern.guess + " " + data.pattern.states.join("")); }
+    searchState.textContent = paging + " · " + cond.join(" · ");
+    searchState.className = "muted";
+  }
+  async function runSearch() {
+    if (!searchDictionary.value) { return; }
+    let body;
+    try {
+      body = buildSearchBody();
+    } catch (error) {
+      searchState.textContent = error.message || String(error);
+      searchState.className = "err";
+      return;
+    }
+    const seq = ++searchSeq;
+    searchState.textContent = "正在搜索…";
+    searchState.className = "muted";
+    try {
+      const response = await bridge.apiPost("api/dictionaries/search", body);
+      if (seq !== searchSeq) { return; }
+      if (response && response.status === "error") {
+        throw new Error(response.message || "搜索失败");
+      }
+      const data = response && response.data && Array.isArray(response.data.entries) ? response.data : response;
+      if (!data || !Array.isArray(data.entries)) {
+        throw new Error("服务器返回了无法识别的搜索结果");
+      }
+      renderResults(data);
+    } catch (error) {
+      if (seq !== searchSeq) { return; }
+      searchState.textContent = "搜索失败：" + (error.message || String(error));
+      searchState.className = "err";
+    }
   }
   async function downloadOne(name, button) {
     button.disabled = true;
@@ -184,6 +500,92 @@
       button.disabled = false;
     }
   }
+  // 插件页面 iframe 的 sandbox 不含 allow-modals，window.confirm 会被浏览器拦截并直接返回 false；
+  // 因此在页面内实现同等语义的确认弹窗（取消不发请求，确认才删除）。
+  function closeConfirm() {
+    confirmBackdrop.hidden = true;
+    pendingDelete = null;
+    if (deleteReturnFocus && typeof deleteReturnFocus.focus === "function") {
+      try { deleteReturnFocus.focus(); } catch (error) { /* 元素可能已随行重建被移除 */ }
+    }
+  }
+  function openDeleteConfirm(item) {
+    if (!item || typeof item.name !== "string") { return; }
+    pendingDelete = item;
+    deleteReturnFocus = document.activeElement;
+    confirmMessage.textContent = "确定要删除词典「" + item.name + "」吗？\n" +
+      "共 " + item.entries + " 条词条。删除会移除目录文件与索引；使用该词典的进行中对局需先结束；删除后启用配置中的勾选也会移除。";
+    confirmBackdrop.hidden = false;
+    confirmCancel.focus();
+  }
+  async function confirmDeleteOne() {
+    const item = pendingDelete;
+    if (!item) { return; }
+    const restore = deleteReturnFocus;
+    const activeBefore = searchDictionary.value;
+    confirmBackdrop.hidden = true;
+    pendingDelete = null;
+    const rowButton = item.__button;
+    if (rowButton) { rowButton.disabled = true; }
+    confirmDelete.disabled = true;
+    setDeleteStatus("正在删除「" + item.name + "」…");
+    try {
+      const response = await bridge.apiPost("api/dictionaries/delete", { name: item.name });
+      if (response && response.status === "error") {
+        throw new Error(response.message || "删除失败");
+      }
+      const result = response && response.data ? response.data : response;
+      if (!result || typeof result.name !== "string") {
+        throw new Error("服务器返回了无法识别的结果");
+      }
+      let message = "已删除「" + result.name + "」：共 " + result.entries + " 条词条";
+      if (result.config_saved === false && result.warning) { message += "；提示：" + result.warning; }
+      setDeleteStatus(message, "ok");
+    } catch (error) {
+      setDeleteStatus("删除失败：" + (error.message || String(error)) + "（词典未删除）", "err");
+      if (rowButton) { rowButton.disabled = false; }
+      if (restore && typeof restore.focus === "function") {
+        try { restore.focus(); } catch (error2) { /* ignore */ }
+      }
+      return;
+    } finally {
+      confirmDelete.disabled = false;
+    }
+    const removedActive = activeBefore && activeBefore.toLowerCase() === item.name.toLowerCase();
+    try {
+      await Promise.all([refresh(), loadCatalog()]);
+    } catch (error) {
+      // refresh() 已在其内部展示列表错误；这里不让刷新异常吞掉删除成功提示。
+    }
+    if (removedActive && searchDictionary.value) {
+      searchPage = 1;
+      runSearch();
+    }
+  }
+  function deleteOne(item, button) {
+    item.__button = button;
+    openDeleteConfirm(item);
+  }
+  confirmCancel.addEventListener("click", closeConfirm);
+  confirmDelete.addEventListener("click", function () { confirmDeleteOne(); });
+  confirmBackdrop.addEventListener("click", function (event) {
+    if (event.target === confirmBackdrop) { closeConfirm(); }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (confirmBackdrop.hidden) { return; }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeConfirm();
+    } else if (event.key === "Tab") {
+      // 焦点留在确认弹窗内
+      const focusables = [confirmCancel, confirmDelete].filter(function (el) { return !el.disabled; });
+      if (!focusables.length) { return; }
+      const idx = focusables.indexOf(document.activeElement);
+      const next = idx + (event.shiftKey ? -1 : 1);
+      event.preventDefault();
+      focusables[(next + focusables.length) % focusables.length].focus();
+    }
+  });
   function renderCatalog(data) {
     catalogRows.replaceChildren();
     const items = (data && data.dicts) || [];
@@ -247,6 +649,40 @@
     }
   }
   catalogRefresh.addEventListener("click", function () { loadCatalog(); });
+  searchForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    searchPage = 1;
+    runSearch();
+  });
+  searchLength.addEventListener("change", function () {
+    resetFeedback();
+    searchPage = 1;
+  });
+  searchDictionary.addEventListener("change", function () { searchPage = 1; });
+  searchKind.addEventListener("change", function () { searchPage = 1; });
+  searchPageSize.addEventListener("change", function () { searchPage = 1; });
+  feedbackGuess.addEventListener("input", function () {
+    const len = feedbackLength();
+    feedbackGuess.value = feedbackGuess.value.replace(/[^A-Za-z]/g, "").slice(0, len || 0);
+    feedbackStates = [];
+    renderFeedback();
+  });
+  feedbackReset.addEventListener("click", function () { resetFeedback(); });
+  searchReset.addEventListener("click", function () {
+    searchQuery.value = "";
+    searchLength.value = "all";
+    searchKind.value = "all";
+    searchPageSize.value = "50";
+    resetFeedback();
+    searchPage = 1;
+    runSearch();
+  });
+  pagePrev.addEventListener("click", function () {
+    if (searchPage > 1) { searchPage -= 1; runSearch(); }
+  });
+  pageNext.addEventListener("click", function () {
+    if (searchPage < currentTotalPages) { searchPage += 1; runSearch(); }
+  });
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const file = input.files && input.files[0];
@@ -274,8 +710,14 @@
       button.disabled = false;
     }
   });
-  refresh();
-  loadCatalog();
+  renderFeedback();
+  searchBtn.disabled = true;
+  searchReset.disabled = true;
+  (async function init() {
+    await refresh();
+    loadCatalog();
+    if (searchDictionary.value) { runSearch(); }
+  })();
 })();
 </script>
 </body>
