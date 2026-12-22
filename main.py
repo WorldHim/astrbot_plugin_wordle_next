@@ -16,10 +16,12 @@ from astrbot.api.star import Context, Star
 from .config import _RANGES, PluginConfig
 from .data_source import (
     get_dic_list,
+    is_valid_guess,
     legal_word,
     meaning_of,
     random_word,
     random_word_all,
+    refresh_custom_dicts,
     words_of_length,
 )
 from .engine import Absurdle, GuessResult, Wordle, apply_hint_forced
@@ -161,7 +163,8 @@ class WordlePlugin(Star):
         }
         self._games: dict[str, GameSession] = {}
         self._daily_used: dict[tuple[str, str], str] = {}
-        logger.info(f"Wordle 插件加载成功，当前挂载词典: {', '.join(get_dic_list())}")
+        mounted = refresh_custom_dicts()
+        logger.info(f"Wordle 插件加载成功，当前挂载词典: {', '.join(mounted)}")
 
     # ==================== 核心指令集 ====================
 
@@ -201,7 +204,7 @@ class WordlePlugin(Star):
             word,
             meaning,
             hint_ratio=self._hint_forced_ratio,
-            is_valid=legal_word,
+            is_valid=lambda w: is_valid_guess(w, dictionary),
         )
         yield await self._open_game(
             event, session_id, game, style_key="normal", text=f"🎯 战局已开！\n直接发送 {length} 位英文单词开猜"
@@ -251,7 +254,7 @@ class WordlePlugin(Star):
             word,
             meaning,
             hint_ratio=self._hint_forced_ratio,
-            is_valid=legal_word,
+            is_valid=is_valid_guess,
         )
         yield await self._open_game(
             event,
@@ -293,7 +296,7 @@ class WordlePlugin(Star):
             candidates,
             length,
             difficulty=difficulty,
-            is_valid=legal_word,
+            is_valid=is_valid_guess,
             meaning_of=meaning_of,
         )
         yield await self._open_game(
