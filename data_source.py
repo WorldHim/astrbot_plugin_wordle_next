@@ -2,13 +2,16 @@
 
 import json
 import re
+import os
 import sqlite3
-from collections.abc import Sequence
+import tempfile
+import threading
+from collections.abc import Iterable, Sequence
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageFont
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from spellchecker import SpellChecker
 
 from astrbot.api import logger
@@ -89,42 +92,88 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _parse_custom_dict(dict_name: str, path: Path) -> list[tuple[str, str, str, int, int]]:
-    """校验整份词典，全部通过才返回可写入的行。"""
-    if not re.fullmatch(r"[A-Za-z0-9]+", dict_name):
-        raise ValueError("文件名只能包含英文字母和数字")
-    data = json.loads(
-        path.read_text(encoding="utf-8"),
-        object_pairs_hook=_unique_json_object,
-    )
+class DictionaryValidationError(ValueError):
+    """自定义词典无法通过格式或内容校验；消息可安全展示给用户。"""
+
+
+# 上传入口只接受有限的 JSON 文本，避免把任意大文件解入内存。
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+
+
+def validate_custom_dict_name(dict_name: str, *, reserved: set[str] | None = None) -> str:
+    """词典名由文件名 stem 得出；只允许 ASCII 字母数字且不与内置词典重名。"""
+    if not isinstance(dict_name, str) or not re.fullmatch(r"[A-Za-z0-9]+", dict_name):
+        raise DictionaryValidationError("文件名只能包含英文字母和数字，扩展名须为 .json")
+    if reserved is None:
+        with _get_conn() as conn:
+            reserved = {r[0] for r in conn.execute("SELECT DISTINCT dict_name FROM words")}
+    if dict_name.casefold() in {name.casefold() for name in reserved}:
+        raise DictionaryValidationError("与内置词典同名，请使用其它文件名")
+    return dict_name
+
+
+def parse_custom_dict_bytes(dict_name: str, raw: bytes) -> list[tuple[str, str, str, int, int]]:
+    """先做全部校验，再返回可入库的词条；不向磁盘写任何草稿。"""
+    validate_custom_dict_name(dict_name)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise DictionaryValidationError("文件必须是 UTF-8 编码的 JSON") from exc
+    # 旧文件有 BOM 兼容；上传不强制用户用无 BOM 工具保存。
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    try:
+        data = json.loads(text, object_pairs_hook=_unique_json_object)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise DictionaryValidationError(f"JSON 语法错误：{exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError("顶层必须是 {单词: 词条对象} 形式的 JSON 对象")
+        raise DictionaryValidationError("顶层必须是 {单词: 词条对象} 形式的 JSON 对象")
+    if not data:
+        raise DictionaryValidationError("词典不能为空，至少需要一条词条")
     rows = []
     for raw_word, entry in data.items():
-        if not re.fullmatch(r"[A-Za-z]+", raw_word):
-            raise ValueError(f"单词 {raw_word!r} 只能由英文字母组成，不能包含短语、标点或空白")
+        if not isinstance(raw_word, str) or not re.fullmatch(r"[A-Za-z]+", raw_word):
+            raise DictionaryValidationError(
+                f"单词 {raw_word!r} 只能由英文字母组成，不能包含短语、标点或空白"
+            )
         word = raw_word.lower()
         if not 3 <= len(word) <= 10:
-            raise ValueError(f"单词 {raw_word!r} 长度须在 3~10 之间")
+            raise DictionaryValidationError(f"单词 {raw_word!r} 长度须在 3~10 之间")
         if not isinstance(entry, dict):
-            raise ValueError(f"单词 {raw_word!r} 的词条必须是 JSON 对象")
-        validated = CustomDictEntry.model_validate(entry)
+            raise DictionaryValidationError(f"单词 {raw_word!r} 的词条必须是 JSON 对象")
+        try:
+            validated = CustomDictEntry.model_validate(entry)
+        except ValidationError as exc:
+            raise DictionaryValidationError(f"单词 {raw_word!r} 的词条无效：{exc.errors()[0].get('msg', str(exc))}") from exc
         rows.append((dict_name, word, validated.meaning, len(word), int(validated.answerable)))
     if len({row[1] for row in rows}) != len(rows):
-        raise ValueError("单词归一化为小写后存在重复")
+        raise DictionaryValidationError("单词归一化为小写后存在重复")
     return rows
+
+
+def _parse_custom_dict(dict_name: str, path: Path) -> list[tuple[str, str, str, int, int]]:
+    """校验磁盘文件；超大文件直接拒绝，和上传入口保持同一套规则。"""
+    try:
+        size = path.stat().st_size
+        if size > MAX_UPLOAD_BYTES:
+            raise DictionaryValidationError(f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB 上限")
+        return parse_custom_dict_bytes(dict_name, path.read_bytes())
+    except OSError as exc:
+        raise DictionaryValidationError(f"无法读取文件：{exc}") from exc
+    except DictionaryValidationError:
+        raise
 
 
 def _sync_custom_dicts(conn: sqlite3.Connection) -> list[str]:
     """选读并整体替换自定义词库；坏文件只记录原因并跳过。"""
     _CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
     valid: dict[str, list[tuple[str, str, str, int, int]]] = {}
-    reserved = {r[0] for r in conn.execute("SELECT DISTINCT dict_name FROM words")}
+    reserved = {r[0].casefold() for r in conn.execute("SELECT DISTINCT dict_name FROM words")}
     for f in sorted(_CUSTOM_DIR.glob("*.json")):
         dict_name = f.stem
         try:
-            if dict_name in reserved:
-                raise ValueError("与内置词典同名，请使用其它文件名")
+            if dict_name.casefold() in reserved:
+                raise DictionaryValidationError("与内置词典同名，请使用其它文件名")
             valid[dict_name] = _parse_custom_dict(dict_name, f)
         except Exception as exc:  # 单份文件失败不能阻塞启动或其它词典
             logger.warning("Wordle 自定义词典 %s 无效，已跳过：%s", f.name, exc)
@@ -153,13 +202,17 @@ def _get_conn_with_sync() -> sqlite3.Connection:
     return conn
 
 
+_CUSTOM_LOCK = threading.RLock()
+
+
 def refresh_custom_dicts() -> list[str]:
-    """重新读取词典目录并替换内存缓存；插件启动或重载时调用。"""
+    """重新读取词典目录并整体替换缓存；插件启动、重载和上传成功后调用。"""
     global _dic_list
-    with _get_conn() as conn:
-        _sync_custom_dicts(conn)
-    _dic_list = None
-    return get_dic_list()
+    with _CUSTOM_LOCK:
+        with _get_conn() as conn:
+            _sync_custom_dicts(conn)
+        _dic_list = None
+        return get_dic_list()
 
 
 def _get_dic_list() -> list[str]:
@@ -176,12 +229,128 @@ _dic_list: list[str] | None = None
 
 
 def get_dic_list() -> list[str]:
-    """惰性加载并缓存可用词典名，避免 import 期副作用。"""
+    """惰性加载并缓存可用词典名，避免 import 期副作用；与上传刷新串行。"""
     global _dic_list
-    if _dic_list is None:
-        _dic_list = _get_dic_list()
-    assert _dic_list is not None
-    return _dic_list
+    with _CUSTOM_LOCK:
+        if _dic_list is None:
+            _dic_list = _get_dic_list()
+        assert _dic_list is not None
+        return _dic_list
+
+
+def custom_dict_filename(filename: str) -> str:
+    """上传文件名只允许单层 <英文字母数字>.json，不取客户端路径。"""
+    if not isinstance(filename, str):
+        raise DictionaryValidationError("缺少词典文件名")
+    m = re.fullmatch(r"([A-Za-z0-9]+)\.json", filename, re.IGNORECASE)
+    if not m:
+        raise DictionaryValidationError("文件名须为字母或数字命名，例如 school.json（不能含路径、空格或其它扩展名）")
+    return m.group(1)
+
+
+def get_dictionary_catalog() -> list[dict]:
+    """供 WebUI 展示的已加载词典清单（有效文件 + 内置词典），不含路径。"""
+    catalog: list[dict] = []
+    with _get_conn() as conn:
+        builtins = conn.execute(
+            "SELECT dict_name, COUNT(*) AS entries FROM words GROUP BY dict_name ORDER BY dict_name"
+        ).fetchall()
+        custom = conn.execute(
+            "SELECT dict_name, COUNT(*) AS entries, SUM(CASE WHEN answerable = 1 THEN 1 ELSE 0 END) AS answers "
+            "FROM custom_words GROUP BY dict_name ORDER BY dict_name"
+        ).fetchall()
+    for row in builtins:
+        catalog.append({
+            "name": row["dict_name"], "builtin": True, "entries": row["entries"],
+            "answerable": row["entries"], "guess_only": 0,
+        })
+    for row in custom:
+        entries = row["entries"]
+        answers = int(row["answers"] or 0)
+        catalog.append({
+            "name": row["dict_name"], "builtin": False, "entries": entries,
+            "answerable": answers, "guess_only": entries - answers,
+        })
+    return catalog
+
+
+def save_custom_dict(filename: str, raw: bytes) -> dict:
+    """校验上传字节，原子保存到 custom_dict/ 后刷新词典缓存。
+
+    所有校验在写目标文件前完成；写入失败保留旧文件。同名上传经 os.replace 原子替换。
+    """
+    if not isinstance(raw, (bytes, bytearray)):
+        raise DictionaryValidationError("上传内容必须是 JSON 文件")
+    raw = bytes(raw)
+    if not raw:
+        raise DictionaryValidationError("文件为空，无法作为词典")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise DictionaryValidationError(f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB 上限")
+    name = custom_dict_filename(filename)
+    rows = parse_custom_dict_bytes(name, raw)
+    with _CUSTOM_LOCK:
+        _CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
+        # Windows 文件系统大小写不敏感；拒绝与现存另一份文件只差大小写的名字。
+        for existing in _CUSTOM_DIR.glob("*.json"):
+            if existing.stem != name and existing.stem.lower() == name.lower():
+                raise DictionaryValidationError(
+                    f"已存在仅大小写不同的词典文件 {existing.name}，请改名后再上传"
+                )
+        target = (_CUSTOM_DIR / f"{name}.json").resolve()
+        target.relative_to(_CUSTOM_DIR.resolve())  # 路径安全兜底
+        previous = target.read_bytes() if target.is_file() else None
+        existed = previous is not None
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", suffix=".upload", dir=_CUSTOM_DIR)
+        tmp_path = Path(tmp_name)
+        saved = False
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, target)
+            saved = True
+            refresh_custom_dicts()
+            # refresh 不抛异常也可能因保存前出现大小写冲突等把新文件当作无效跳过。
+            catalog = {item["name"] for item in get_dictionary_catalog() if not item["builtin"]}
+            if name not in catalog:
+                raise DictionaryValidationError("词典保存后未能载入，请检查文件内容与插件日志")
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            if saved:
+                # 替换后刷新失败时恢复旧版本（或移除本次新建的文件），并再同步一次。
+                if previous is not None:
+                    restore_fd, restore_name = tempfile.mkstemp(prefix=f".{name}.restore.", dir=_CUSTOM_DIR)
+                    restore_path = Path(restore_name)
+                    with os.fdopen(restore_fd, "wb") as fh:
+                        fh.write(previous)
+                    os.replace(restore_path, target)
+                elif target.exists():
+                    target.unlink()
+                try:
+                    refresh_custom_dicts()
+                except Exception:
+                    logger.error("Wordle 词典上传回滚后刷新失败", exc_info=True)
+            raise
+        answers = sum(1 for row in rows if row[4])
+        return {
+            "name": name, "entries": len(rows), "answerable": answers,
+            "guess_only": len(rows) - answers, "replaced": existed,
+        }
+
+
+def _scope_names(dic_name: str | Sequence[str] | None) -> list[str] | None:
+    """None=全部词典；字符串或字符串序列=限定词典集合，去重保序。"""
+    if dic_name is None:
+        return None
+    if isinstance(dic_name, str):
+        return [dic_name]
+    return list(dict.fromkeys(str(name) for name in dic_name))
+
+
+def _placeholders(items: Sequence[str]) -> str:
+    return ",".join("?" for _ in items)
 
 
 def legal_word(word: str) -> bool:
@@ -189,40 +358,45 @@ def legal_word(word: str) -> bool:
     return not _get_spell().unknown((word,))
 
 
-def is_valid_guess(word: str, dic_name: str | None = None) -> bool:
-    """可猜英文词或本局词典中的任意词形；dic_name=None 表示全部词典。"""
+def is_valid_guess(word: str, dic_name: str | Sequence[str] | None = None) -> bool:
+    """可猜英文词或指定词典集合中的任意词形；None 表示全部词典。"""
     word = word.lower()
     if legal_word(word):
         return True
+    names = _scope_names(dic_name)
+    if names == []:
+        return False
+    db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
+    params = [word, *(names or ()), word, *(names or ())]
     with _get_conn() as conn:
-        if dic_name is None:
-            row = conn.execute(
-                "SELECT 1 FROM words WHERE LOWER(word)=? "
-                "UNION SELECT 1 FROM custom_words WHERE LOWER(word)=? LIMIT 1",
-                (word, word),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT 1 FROM words WHERE dict_name=? AND LOWER(word)=? "
-                "UNION SELECT 1 FROM custom_words WHERE dict_name=? AND LOWER(word)=? LIMIT 1",
-                (dic_name, word, dic_name, word),
-            ).fetchone()
+        row = conn.execute(
+            f"SELECT 1 FROM words WHERE LOWER(word)=?{db_filter} "
+            f"UNION SELECT 1 FROM custom_words WHERE LOWER(word)=?{db_filter} LIMIT 1",
+            params,
+        ).fetchone()
     return row is not None
 
 
-def random_word(dic_name: str = "CET4", word_length: int = 5) -> tuple[str, str]:
-    """按词典+长度随机取一个单词：内建 words 表优先，未命中回退到 custom_words。"""
+def random_word(dic_name: str | Sequence[str] = "CET4", word_length: int = 5) -> tuple[str, str]:
+    """从指定词典或词典集合中没有按答案被屏蔽的词里随机取词，按小写去重。"""
+    names = _scope_names(dic_name)
+    if names == []:
+        raise ValueError("未选择可用词典，请在插件配置中至少选择一个词典")
+    db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
+    params = [word_length, *(names or ()), word_length, *(names or ())]
     with _get_conn() as conn:
-        for table in ("words", "custom_words"):
-            row = conn.execute(
-                f"SELECT word, meaning FROM {table} WHERE dict_name = ? AND length = ? "
-                + ("AND answerable = 1 " if table == "custom_words" else "")
-                + "ORDER BY RANDOM() LIMIT 1",
-                (dic_name, word_length),
-            ).fetchone()
-            if row:
-                return row["word"], row["meaning"]
-    raise ValueError(f"词典 {dic_name} 中不存在长度为 {word_length} 的单词")
+        row = conn.execute(
+            "SELECT word, meaning FROM ("
+            f"SELECT word, meaning FROM words WHERE length=?{db_filter} "
+            "UNION ALL "
+            f"SELECT word, meaning FROM custom_words WHERE length=? AND answerable=1{db_filter}"
+            ") GROUP BY LOWER(word) ORDER BY RANDOM() LIMIT 1",
+            params,
+        ).fetchone()
+    if row is None:
+        scope = "所有词典" if names is None else "已选词典（" + "、".join(names) + "）"
+        raise ValueError(f"{scope}中不存在长度为 {word_length} 的答案词")
+    return row["word"], row["meaning"]
 
 
 def save_png(img: Image.Image) -> BytesIO:
@@ -235,53 +409,66 @@ def save_png(img: Image.Image) -> BytesIO:
 
 
 def words_of_length(
-    dic_name: str | None = None, word_length: int = 5
+    dic_name: str | Sequence[str] | None = None, word_length: int = 5
 ) -> list[str]:
-    """Absurdle 候选词池：合并全部词典（或仅指定词典）中该长度的单词，按小写去重。"""
+    """Absurdle 与每日挑战候选池：指定词典集合或全部词典，按小写去重。"""
+    names = _scope_names(dic_name)
+    if names == []:
+        return []
+    db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
+    params = [word_length, *(names or ()), word_length, *(names or ())]
     with _get_conn() as conn:
-        if dic_name is None:
-            rows = conn.execute(
-                "SELECT DISTINCT LOWER(word) FROM words WHERE length=? "
-                "UNION SELECT DISTINCT LOWER(word) FROM custom_words WHERE length=? AND answerable=1",
-                (word_length, word_length),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT DISTINCT LOWER(word) FROM words WHERE dict_name=? AND length=? "
-                "UNION SELECT DISTINCT LOWER(word) FROM custom_words WHERE dict_name=? AND length=? AND answerable=1",
-                (dic_name, word_length, dic_name, word_length),
-            ).fetchall()
+        rows = conn.execute(
+            "SELECT DISTINCT LOWER(word) FROM words WHERE length=? "
+            f"{db_filter} UNION SELECT DISTINCT LOWER(word) FROM custom_words "
+            f"WHERE length=? AND answerable=1{db_filter}",
+            params,
+        ).fetchall()
     return sorted(r[0] for r in rows)
 
 
-def meaning_of(word: str) -> str:
-    """跨表取第一个非空释义，供 Absurdle 获胜/结束揭晓。"""
+def meaning_of(word: str, dic_name: str | Sequence[str] | None = None) -> str:
+    """取指定词典范围内第一个非空释义，供 Absurdle 获胜/结束揭晓。"""
+    names = _scope_names(dic_name)
+    if names == []:
+        return ""
+    db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
     with _get_conn() as conn:
         for table in ("words", "custom_words"):
             answerable_clause = "AND answerable=1 " if table == "custom_words" else ""
+            params = [word.lower(), *(names or ())]
             row = conn.execute(
                 f"SELECT meaning FROM {table} WHERE LOWER(word)=? "
-                f"AND meaning IS NOT NULL AND meaning!='' {answerable_clause} LIMIT 1",
-                (word.lower(),),
+                f"AND meaning IS NOT NULL AND meaning!='' {answerable_clause}{db_filter} LIMIT 1",
+                params,
             ).fetchone()
             if row:
                 return row["meaning"]
     return ""
 
 
-def random_word_all(min_len: int = 3, max_len: int = 8) -> tuple[str, str]:
-    """从所有词典随机选一个长度在 [min_len, max_len] 的单词（跨词典小写去重抽样）。"""
+def random_word_all(
+    min_len: int = 3, max_len: int = 8, dic_name: str | Sequence[str] | None = None
+) -> tuple[str, str]:
+    """从指定词典集合（或全部词典）随机选一个长度区间内的答案词。"""
+    names = _scope_names(dic_name)
+    if names == []:
+        raise ValueError("未选择可用词典，请在插件配置中至少选择一个词典")
+    db_filter = "" if names is None else f" AND dict_name IN ({_placeholders(names)})"
+    params = [min_len, max_len, *(names or ()), min_len, max_len, *(names or ())]
     with _get_conn() as conn:
         row = conn.execute(
             "SELECT word, meaning FROM ("
-            "SELECT word, meaning FROM words WHERE length BETWEEN ? AND ? "
+            f"SELECT word, meaning FROM words WHERE length BETWEEN ? AND ?{db_filter} "
             "UNION ALL "
-            "SELECT word, meaning FROM custom_words WHERE length BETWEEN ? AND ? AND answerable=1"
+            "SELECT word, meaning FROM custom_words WHERE length BETWEEN ? AND ? "
+            f"AND answerable=1{db_filter}"
             ") GROUP BY LOWER(word) ORDER BY RANDOM() LIMIT 1",
-            (min_len, max_len, min_len, max_len),
+            params,
         ).fetchone()
     if row is None:
-        raise ValueError(f"所有词典中不存在长度为 {min_len}-{max_len} 的单词")
+        scope = "所有词典" if names is None else "已选词典（" + "、".join(names) + "）"
+        raise ValueError(f"{scope}中不存在长度为 {min_len}-{max_len} 的答案词")
     return row["word"], row["meaning"]
 
 

@@ -21,10 +21,12 @@
         "default": 8
     },
     "default_dict": {
-        "description": "默认词典",
-        "hint": "不带 -d 参数开局时使用的词典名称",
-        "type": "string",
-        "default": "CET4"
+        "description": "启用词典（可多选）",
+        "hint": "从下拉列表选择要启用的词典。选中的词典同时限定 /wordle 默认对局、每日挑战和 Absurdle 的答案池；未启用的词典仍可用 /wordle -d 单独开局。通过「词典管理」页面成功上传后，新词典会出现在此下拉列表；如本页已打开，请刷新配置页。",
+        "type": "list",
+        "options": ["CET4", "CET6", "GMAT", "GRE", "IELTS", "SAT", "TOEFL", "专八", "专四", "考研"],
+        "labels": ["CET4", "CET6", "GMAT", "GRE", "IELTS", "SAT", "TOEFL", "专八", "专四", "考研"],
+        "default": ["CET4"]
     },
     "daily_reset_hour": {
         "description": "每日挑战重置时间（北京时间 0~23 点）",

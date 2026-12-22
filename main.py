@@ -14,6 +14,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, MessageEventResult
 from astrbot.api.star import Context, Star
 
 from .config import _RANGES, PluginConfig
+from .dictionary_ui import register_dictionary_web_apis, register_plugin_config_metadata
 from .data_source import (
     get_dic_list,
     is_valid_guess,
@@ -133,6 +134,10 @@ def _auto_fix_config(config: AstrBotConfig, cfg: PluginConfig) -> None:
     raw_default = config.get("default_length")
     if raw_default is not None and cfg.default_length != raw_default:
         fixed["default_length"] = cfg.default_length
+    # 兼容升级：旧版字符串 default_dict 迁移为 WebUI 多选使用的字符串列表。
+    raw_dicts = config.get("default_dict")
+    if raw_dicts is not None and cfg.default_dict != raw_dicts:
+        fixed["default_dict"] = cfg.default_dict
     if not fixed:
         return
     config.save_config(replace_config=fixed)
@@ -153,7 +158,7 @@ class WordlePlugin(Star):
         self._timeout = cfg.timeout
         self._max_length = cfg.max_length
         self._default_length = cfg.default_length
-        self._default_dict = cfg.default_dict
+        self._enabled_dicts = cfg.default_dict
         self._daily_reset_hour = cfg.daily_reset_hour
         self._wordcloud_max_words = cfg.wordcloud_max_words
         self._hint_forced_ratio = cfg.hint_forced_ratio
@@ -164,6 +169,8 @@ class WordlePlugin(Star):
         self._games: dict[str, GameSession] = {}
         self._daily_used: dict[tuple[str, str], str] = {}
         mounted = refresh_custom_dicts()
+        self._publish_dictionary_options()
+        register_dictionary_web_apis(self.context, self)
         logger.info(f"Wordle 插件加载成功，当前挂载词典: {', '.join(mounted)}")
 
     # ==================== 核心指令集 ====================
@@ -179,7 +186,8 @@ class WordlePlugin(Star):
             yield event.plain_result(HELP_TEXT)
             return
 
-        dictionary = self._default_dict
+        # 多选配置限定所有默认模式的答案池；显式 -d 才临时使用单个已加载词典。
+        dictionary: str | list[str] = self._enabled_dicts
         parsed_len, len_err = _parse_length(text, self._max_length)
         if len_err:
             yield event.plain_result(len_err)
@@ -244,7 +252,7 @@ class WordlePlugin(Star):
 
         try:
             word, meaning = await asyncio.to_thread(
-                random_word_all, 3, self._max_length
+                random_word_all, 3, self._max_length, self._enabled_dicts
             )
         except ValueError as e:
             yield event.plain_result(str(e))
@@ -254,7 +262,7 @@ class WordlePlugin(Star):
             word,
             meaning,
             hint_ratio=self._hint_forced_ratio,
-            is_valid=is_valid_guess,
+            is_valid=lambda w: is_valid_guess(w, self._enabled_dicts),
         )
         yield await self._open_game(
             event,
@@ -287,7 +295,15 @@ class WordlePlugin(Star):
                 yield event.plain_result("难度参数仅支持 easy / normal / hard。")
                 return
 
-        candidates = await asyncio.to_thread(words_of_length, None, length)
+        if not self._enabled_dicts:
+            yield event.plain_result("未选择可用词典，请在插件 WebUI 配置中至少启用一个词典。")
+            return
+        candidates = await asyncio.to_thread(words_of_length, self._enabled_dicts, length)
+        if not candidates:
+            yield event.plain_result(
+                f"已选词典中没有长度为 {length} 的可作答案词，请检查词典配置。"
+            )
+            return
         if len(candidates) < 2:
             yield event.plain_result(f"词池中长度为 {length} 的单词不足，无法开局。")
             return
@@ -296,8 +312,8 @@ class WordlePlugin(Star):
             candidates,
             length,
             difficulty=difficulty,
-            is_valid=is_valid_guess,
-            meaning_of=meaning_of,
+            is_valid=lambda w: is_valid_guess(w, self._enabled_dicts),
+            meaning_of=lambda w: meaning_of(w, self._enabled_dicts),
         )
         yield await self._open_game(
             event,
@@ -463,6 +479,13 @@ class WordlePlugin(Star):
 
     # ==================== 内部辅助方法 ====================
 
+    def _publish_dictionary_options(self) -> None:
+        """把已加载的合法词典同步到本插件配置的 options，供 WebUI 多选下拉刷新。"""
+        try:
+            register_plugin_config_metadata(self.config, get_dic_list())
+        except Exception:
+            logger.warning("Wordle 无法同步词典下拉选项，请重载插件后刷新配置页", exc_info=True)
+
     def _check_timeout(self, session_id: str, game_info: GameSession) -> Wordle | Absurdle | None:
         """非每日且已超时则结束并返回 game；未超时或每日挑战返回 None。"""
         if game_info.is_daily:
@@ -578,7 +601,8 @@ class WordlePlugin(Star):
                 msg += f"\n已猜 {len(game.guessed_words)} 次 · 剩余可能答案 {len(game.candidates)}"
                 if game.candidates:
                     example = random.choice(list(game.candidates))
-                    msg += f"\n（其中一个可能答案：{example} · {meaning_of(example) or '(?)'}）"
+                    # 与当前模式的启用词典一致；兜底只取一个释义而非全部词典。
+                    msg += f"\n（其中一个可能答案：{example} · {game._meaning_of(example) or '(?)'}）"
         elif game.guessed_words:
             msg += f"\n{game.result}"
         return msg

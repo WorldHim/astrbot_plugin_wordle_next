@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wordle 词典管理</title>
+  <script src="/api/plugin/page/bridge-sdk.js"></script>
+  <style>
+    :root { color-scheme: light dark; --bg:#f6f7fb; --card:#fff; --text:#1d2433; --muted:#5d677a; --line:#dce1ec; --brand:#4766d8; --ok:#1a7f55; --err:#b4232c; }
+    [data-theme="dark"] { --bg:#171a22; --card:#222733; --text:#e9edf6; --muted:#abb4c5; --line:#394154; --brand:#a9bbff; --ok:#7dd5ac; --err:#ff9da5; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+    main { max-width:880px; margin:auto; display:grid; gap:16px; }
+    header h1 { margin:0 0 4px; font-size:1.45rem; }
+    .muted { color:var(--muted); margin:0; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
+    .card h2 { margin:0 0 10px; font-size:1.05rem; }
+    form { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+    input[type="file"] { max-width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
+    button { font:inherit; cursor:pointer; border:0; border-radius:8px; padding:9px 20px; background:var(--brand); color:#fff; font-weight:600; }
+    [data-theme="dark"] button { color:#131722; }
+    button:disabled { opacity:.55; cursor:wait; }
+    button:focus-visible, input:focus-visible { outline:3px solid var(--brand); outline-offset:2px; }
+    #status { margin:12px 0 0; overflow-wrap:anywhere; }
+    #status.ok { color:var(--ok); }
+    #status.err { color:var(--err); }
+    table { width:100%; border-collapse:collapse; margin-top:10px; }
+    th,td { text-align:left; border-bottom:1px solid var(--line); padding:8px 6px; }
+    th { font-weight:600; }
+    td:nth-child(n+3),th:nth-child(n+3) { text-align:right; white-space:nowrap; }
+    .tag { display:inline-block; margin-left:6px; padding:1px 7px; border:1px solid var(--line); border-radius:99px; font-size:.78em; color:var(--muted); }
+    .table-scroll { overflow-x:auto; }
+    .note { margin:12px 0 0; font-size:.92em; color:var(--muted); }
+    code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Wordle 词典管理</h1>
+    <p class="muted">上传自定义词典文件（UTF-8 JSON），校验通过后自动保存在插件数据目录的 <code>wordle_data/custom_dict/</code>，并立即载入。</p>
+  </header>
+  <section class="card" aria-labelledby="upload-title">
+    <h2 id="upload-title">上传词典</h2>
+    <form id="upload-form">
+      <label for="dictionary-file">选择 .json 词典文件</label>
+      <input id="dictionary-file" name="file" type="file" accept=".json,application/json" required>
+      <button id="upload-btn" type="submit">校验并保存</button>
+    </form>
+    <p id="status" role="status" aria-live="polite">同名文件校验通过后会被原子替换；未通过时保持原词典不变。</p>
+    <p class="note">文件名为词典名（仅英文字母和数字，如 <code>school.json</code>），不能与内置词典重名。格式见仓库的 <code>docs/custom_dict.md</code>。保存后可在插件配置中刷新下拉列表并勾选启用；未勾选的词典仍可用 <code>/wordle -d 词典名</code> 单次使用。</p>
+  </section>
+  <section class="card" aria-labelledby="list-title">
+    <h2 id="list-title">当前已加载词典</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>词典</th><th>状态</th><th>可作答案</th><th>仅猜测形</th><th>词条总数</th></tr></thead>
+        <tbody id="dict-rows"><tr><td colspan="5">正在加载…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="note">词数按已载入的合法文件统计；无效文件不列出，原因见插件日志。</p>
+  </section>
+</main>
+<script>
+(function () {
+  "use strict";
+  const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
+  const form = document.getElementById("upload-form");
+  const input = document.getElementById("dictionary-file");
+  const button = document.getElementById("upload-btn");
+  const status = document.getElementById("status");
+  const rows = document.getElementById("dict-rows");
+  if (!bridge) {
+    status.textContent = "词典管理页面需要 AstrBot 插件页面环境，请从管理面板打开本插件页面。";
+    status.className = "err";
+    button.disabled = true;
+    return;
+  }
+  function setStatus(text, kind) {
+    status.textContent = text;
+    status.className = kind || "";
+  }
+  function cell(text, tag) {
+    const td = document.createElement(tag || "td");
+    td.textContent = String(text);
+    return td;
+  }
+  function render(data) {
+    rows.replaceChildren();
+    const items = (data && data.dictionaries) || [];
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = cell("暂无可用词典");
+      td.colSpan = 5;
+      tr.append(td);
+      rows.append(tr);
+      return;
+    }
+    for (const item of items) {
+      const tr = document.createElement("tr");
+      const name = cell(item.name);
+      if (item.builtin) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = "内置";
+        name.append(tag);
+      }
+      tr.append(name, cell(item.builtin ? "内置" : "自定义"), cell(item.answerable),
+                cell(item.builtin ? 0 : item.guess_only), cell(item.entries));
+      rows.append(tr);
+    }
+  }
+  async function refresh() {
+    try {
+      const response = await bridge.apiGet("api/dictionaries", {});
+      // 桥直接解析完整响应体；兼容未来可能增加的统一 data 包装，但失败响应仍需提示。
+      if (response && response.status === "error") {
+        throw new Error(response.message || "读取词典列表失败");
+      }
+      const data = response && response.data && response.data.dictionaries ? response.data : response;
+      render(data);
+      return data;
+    } catch (error) {
+      rows.replaceChildren();
+      const tr = document.createElement("tr");
+      const td = cell("加载词典列表失败：" + (error.message || error));
+      td.colSpan = 5;
+      tr.append(td);
+      rows.append(tr);
+      return null;
+    }
+  }
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const file = input.files && input.files[0];
+    if (!file) { setStatus("请先选择一个 .json 文件。", "err"); return; }
+    button.disabled = true;
+    setStatus("正在校验并保存 " + file.name + "…");
+    try {
+      const response = await bridge.upload("api/dictionaries/upload", file);
+      // POST 成功后也检查 status，防止把错误响应当成成功写入提示。
+      if (response && response.status === "error") {
+        throw new Error(response.message || "保存词典失败");
+      }
+      const result = response && response.data ? response.data : response;
+      if (!result || typeof result.name !== "string") {
+        throw new Error("服务器返回了无法识别的结果");
+      }
+      setStatus("已保存「" + result.name + "」：共 " + result.entries + " 条，可作答案 " + result.answerable +
+                " 条，仅猜测形 " + result.guess_only + " 条。" + (result.replaced ? "已替换旧版本。" : ""), "ok");
+      form.reset();
+      input.value = "";
+      await refresh();
+    } catch (error) {
+      setStatus("上传失败：" + (error.message || String(error)), "err");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

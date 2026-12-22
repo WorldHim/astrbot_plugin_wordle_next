@@ -12,18 +12,20 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 - **一词多释**：自定义词典的 `中释` 可为字符串或非空字符串数组。数组逐项去掉首尾空白、按原顺序去重，揭晓时用中文分号 `；` 连接；旧版单字符串和空释义仍然兼容。
 - **可猜但不作答案**：自定义词条新增 `"可作答案": false`。这类词形可用于猜测，但不会进入经典随机抽题、每日挑战或 Absurdle 的候选答案池；省略该字段时默认可作答案，旧词典无需修改。
 - **可选高中英语词表**：提供 [gaokao3500 词表](examples/custom_dict/README.md) 及可复现的 [生成脚本](scripts/build_gaokao_dict.py)，依据开放词库 ECDICT 的 `gk` 标签整理。词表不内置、不改变默认词典，也明确不是官方 3500 词定稿；规则变形中仅可猜测的词形以 `"可作答案": false` 标记，不规则变形和有独立常用词义的规则变形保留为答案，每个例外在生成器中登记理由。来源快照、许可、统计和局限见[词表说明](examples/custom_dict/README.md)。
+- **词典多选**：`default_dict` 配置改为可多选的下拉列表。勾选的词典同时限定默认 `/wordle`、每日挑战和 Absurdle 的答案池与可猜词形；仍可用 `/wordle -d <词典名>` 临时选择任意已加载词典，不受多选配置限制。升级时旧版单字符串配置会自动迁移为只含该词典的列表。
+- **WebUI 上传词典**：插件新增「词典管理」页面（`views/dictionaries`）。在 AstrBot 管理面板选择文件后，服务端按与本地文件相同的规则完整校验；通过后原子保存到 `wordle_data/custom_dict/` 并立即刷新词典缓存，页面显示词条数、可作答案数与仅猜测形数。同名可在校验通过后替换，校验失败或写入失败不会破坏原词典；成功后新词典出现在配置下拉列表中。
 
 ### 修复与稳定性
 
 - **自定义词典严格校验**：按文件整体校验，重复 JSON 键、非法字段或词条、与内置词典同名等情况会记录具体原因并整份跳过，不阻止其它词典加载；避免重复键被静默覆盖，以及坏文件阻塞启动或旧数据残留。
-- **启动/重载时重新同步**：插件启动或重载会重新读取自定义词典目录并整体替换缓存；修改、删除或失效的词典按最新目录状态生效，不残留旧内容。修改文件后仍需重启或重载插件，更正了旧文档的“热加载”说法。
-- **按对局范围校验猜词**：普通局识别本局所选词典（内置或自定义）及系统拼写表中的词形；每日挑战和 Absurdle 按全部词典识别可用词形。仅猜测词形只在可猜校验中放行，不会变成随机答案；默认配置和内置词库不受影响。
+- **启动/重载时重新同步**：插件启动或重载会重新读取自定义词典目录并整体替换缓存；修改、删除或失效的词典按最新目录状态生效，不残留旧内容。通过 WebUI 上传成功会立即刷新；直接改目录里的文件仍需重启或重载插件。
+- **按对局范围校验猜词**：普通局识别本局所选词典（内置或自定义）及系统拼写表中的词形；每日挑战和 Absurdle 识别配置中勾选词典集合内的词形。仅猜测词形只在可猜校验中放行，不会变成随机答案；默认配置和内置词库不受影响。
 
 ### 工程质量、文档与维护
 
 - **共享猜词流程**：抽取纯文本输入分类规则和统一的 `_submit_guess` 提交流程，`/guess` 与直接猜词共用校验、计时与结算，避免不同入口行为分叉。
-- **隔离测试与回归覆盖**：测试使用临时 SQLite 副本和独立插件数据目录，不写入内置词库；覆盖显式猜词、开局后直接猜词、各模式监听与猜词限制、自定义词典多释义、仅猜测形、损坏文件处理，以及结果交付且不触发默认回复等路径。七套测试均可离线运行。
-- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [v2.0.0 更新日志](CHANGELOG.md)；版本升至 `2.0.0`，在元数据作者信息中补充 `WorldHim`。
+- **隔离测试与回归覆盖**：测试使用临时 SQLite 副本和独立插件数据目录，不写入内置词库；覆盖显式猜词、开局后直接猜词、各模式监听与猜词限制、自定义词典多释义、仅猜测形、损坏文件处理、多选词典作用域、WebUI 上传校验与失败回滚，以及结果交付且不触发默认回复等路径。八套测试均可离线运行。
+- **文档与发布维护**：补充[自定义词典说明](docs/custom_dict.md)（语法、校验提示、WebUI 上传与重载方式）、[词表复现说明](examples/custom_dict/README.md) 和 [更新日志](CHANGELOG.md)；当前版本为 `2.1.0`，在元数据作者信息中补充 `WorldHim`。
 
 ![玩法示例](https://raw.githubusercontent.com/ColumbinaNeko/astrbot_plugin_wordle_beta/master/example.jpg)
 
@@ -36,7 +38,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 每次猜测以图片反馈，颜色与经典 Wordle 一致（绿=位置正确 / 黄=字母存在 / 灰=不存在），每日模式改用青蓝/珊瑚配色。
 
 - **自定义词典**：内置 CET4、CET6、TOEFL、IELTS 等词典，也支持外部自定义
-  - 在插件数据目录的 `wordle_data/custom_dict/` 放入 UTF-8 JSON 文件，文件名即词典名（英文字母和数字），启动或重载插件后生效：
+  - 推荐在 AstrBot 管理面板打开本插件的「词典管理」页面，选择 `.json` 文件上传；校验通过后自动保存并立即生效。也可以直接把 UTF-8 JSON 文件放到插件数据目录的 `wordle_data/custom_dict/`，文件名即词典名（英文字母和数字），随后重启或重载插件：
     ```json
     {
       "apple": {"中释": "苹果"},
@@ -45,7 +47,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
     }
     ```
   - `中释` 可以省略、写一个字符串，或写多个释义的非空字符串数组（按顺序用 `；` 连接展示）。`可作答案: false` 的词形可以猜，但不会作为答案被抽出；省略时默认可作答案。
-  - 用 `/wordle -d <文件名>` 调用；完整语法、校验错误与重载方式见 [自定义词典说明](docs/custom_dict.md)。
+  - 用 `/wordle -d <文件名>` 调用；完整语法、校验提示、WebUI 上传方式和重载说明见 [自定义词典说明](docs/custom_dict.md)。
 - **半程援助**：猜测到一定程度未定位到任何正确字母时，`/hint` 可随机亮出一个该位置的正确字母
 - **每日挑战**：每天每用户以 `/dailyword` 限玩一次（默认 UTC+8 凌晨 4:00 刷新）
 
@@ -60,7 +62,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 不预设答案，每次猜测后保留对玩家最不利的候选子集，直到把候选集逼成 `{你的猜测}` 才算获胜。
 
 - **难度**：`easy|normal|hard`（默认 `normal`）
-- **候选词池**：合并全部内置与自定义词典中该长度的**可作答案**单词（小写去重；排除自定义的仅猜测词形）
+- **候选词池**：合并配置中勾选词典（不限定 `-d` 的默认 Wordle 同样使用该集合）中该长度的**可作答案**单词（小写去重；排除自定义的仅猜测词形）
 - **滑动窗口**：棋盘固定显示 `长度+1` 行，超出后滚动展示最近行
 - **公共字母提示**：`/hint` 亮出所有候选在相同位置上的唯一字母
 
@@ -73,7 +75,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 |----------------|---------|-----------|---------------|---------------------|
 | `/wordle`      | 猜词、wd   | （无）       | 快速来一局         | `/wordle`           |
 |                |         | `-l <长度>` | 可选，默认 5       | `/wordle -l 6`      |
-|                |         | `-d <词典>` | 可选，默认`CET4`   | `/wordle -d TOEFL`  |
+|                |         | `-d <词典>` | 可选，默认使用配置勾选的全部词典 | `/wordle -d TOEFL`  |
 | `/wordle help` | —       | —         | （独立）输出帮助      | `/wordle help`      |
 | `/absurdle`    | wd_a    | （无）       | 对抗式无限猜词       | `/absurdle`         |
 |                |         | `-l <长度>` | 可选，默认 5       | `/absurdle -l 6`    |
@@ -94,7 +96,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 |-----------------------|--------|------|-----------------|
 | `timeout`             | int    | 300  | 普通局无操作超时秒数      |
 | `default_length`      | int    | 5    | 默认单词长度          |
-| `default_dict`        | string | CET4 | 默认词典            |
+| `default_dict`        | list<string> | `["CET4"]` | 启用词典（可多选）；同时限定默认普通局、每日挑战与 Absurdle。旧版字符串配置自动迁移 |
 | `max_length`          | int    | 8    | 单词最大长度（6~10）    |
 | `daily_reset_hour`    | int    | 4    | 每日挑战重置时间（UTC+8） |
 | `wordcloud_max_words` | int    | 50   | 词云最大单词数         |
@@ -112,19 +114,19 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 ## 技术说明
 
 - 拼写校验基于 pyspellchecker 的 `en` 语料库（约 49K 词），词云以 Twitter Logo 为遮罩
-- 词典数据存于 SQLite。自定义词典在插件启动或重载时扫描替换，**修改文件后需重启或重载插件**；旧版“热加载”说法不准确，已更正
+- 词典数据存于 SQLite。自定义词典在插件启动或重载时扫描替换，**直接修改文件后需重启或重载插件**；通过 WebUI 上传成功则自动刷新缓存。WebUI 页面使用 AstrBot 插件页面桥接，需要 AstrBot 4.29 或更新版本
 - 跨词典随机抽词按单词去重，保证抽中概率均等
 
 ## 高中英语词表（可选）
 
-[gaokao3500 自定义词典](examples/custom_dict/README.md) 依据 MIT 许可的开放词库 ECDICT 的 `gk` 高考标签整理，**不是教育主管部门发布的官方完整 3500 词名单**。它不内置在插件里，也不改变默认词典或默认词长；需要时把 [gaokao3500.json](examples/custom_dict/gaokao3500.json) 复制到插件数据目录的 `wordle_data/custom_dict/` 并重启或重载插件，再用 `/wordle -d gaokao3500 -l 5` 开局。词表只收 3～10 字母的单词，默认 `max_length=8` 时可选 3～8 字母；实际答案数量、长度分布、分类规则、来源和局限见[词表说明](examples/custom_dict/README.md)。生成器与来源许可见 [scripts/build_gaokao_dict.py](scripts/build_gaokao_dict.py)、[ECDICT-LICENSE.txt](examples/custom_dict/ECDICT-LICENSE.txt)。
+[gaokao3500 自定义词典](examples/custom_dict/gaokao3500.json) 依据 MIT 许可的开放词库 ECDICT 的 `gk` 高考标签整理，**不是教育主管部门发布的官方完整 3500 词名单**。它不内置在插件里，也不改变默认词典或默认词长；需要时可在「词典管理」页面直接上传 [gaokao3500.json](examples/custom_dict/gaokao3500.json)（约 0.9 MB，低于 2 MB 上限），或复制到插件数据目录的 `wordle_data/custom_dict/` 并重启或重载插件，再用 `/wordle -d gaokao3500 -l 5` 开局，或在配置中勾选后用于默认对局。词表只收 3～10 字母的单词，默认 `max_length=8` 时可选 3～8 字母；实际答案数量、长度分布、分类规则、来源和局限见[词表说明](examples/custom_dict/README.md)。生成器与来源许可见 [scripts/build_gaokao_dict.py](scripts/build_gaokao_dict.py)、[ECDICT-LICENSE.txt](examples/custom_dict/ECDICT-LICENSE.txt)。
 
 ## 测试
 
 测试使用临时 SQLite 副本与隔离插件数据目录，不会改动内置词库。安装好 AstrBot 和 `requirements.txt` 的依赖后，在仓库根目录运行：
 
 ```bash
-python -m pytest tests/test_input_rules.py tests/test_guess_commands.py tests/test_guess_entries.py tests/test_guess_policy.py tests/test_pipeline_order.py tests/test_custom_dict.py tests/test_gaokao_dict.py -q
+python -m pytest tests/test_input_rules.py tests/test_guess_commands.py tests/test_guess_entries.py tests/test_guess_policy.py tests/test_pipeline_order.py tests/test_custom_dict.py tests/test_gaokao_dict.py tests/test_dictionary_ui.py -q
 ```
 
 词表生成器只需要 Python 标准库；重新生成它还需自行下载并校验对应的 ECDICT `ecdict.csv` 快照，原始 CSV 不随仓库分发。命令见[词表说明](examples/custom_dict/README.md)。

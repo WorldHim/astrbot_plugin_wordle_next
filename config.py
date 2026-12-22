@@ -8,6 +8,8 @@ from astrbot.api import logger
 
 from .render import DEFAULT_COLOR_SCHEME
 
+DEFAULT_DICTS = ["CET4"]
+
 _RANGES: dict[str, tuple[float, float]] = {
     "timeout": (5, 1800),
     "max_length": (6, 10),
@@ -23,11 +25,37 @@ class PluginConfig(BaseModel):
     timeout: int = Field(300)
     max_length: int = Field(8)
     default_length: int = Field(5)
-    default_dict: str = "CET4"
+    default_dict: list[str] = Field(default_factory=lambda: list(DEFAULT_DICTS))
     daily_reset_hour: int = Field(4)
     wordcloud_max_words: int = Field(50)
     hint_forced_ratio: float = Field(0.5)
     color_scheme: dict = Field(default_factory=lambda: copy.deepcopy(DEFAULT_COLOR_SCHEME))
+
+    @field_validator("default_dict", mode="before")
+    @classmethod
+    def _normalize_default_dict(cls, v):
+        """多选词典：兼容旧版单字符串；只保留非空字符串，去重保序。"""
+        if v is None:
+            return list(DEFAULT_DICTS)
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, list):
+            logger.warning("Wordle 配置 default_dict=%r 不是字符串列表，已回退默认 CET4", v)
+            return list(DEFAULT_DICTS)
+        names = []
+        for name in v:
+            if not isinstance(name, str) or not name.strip():
+                logger.warning("Wordle 配置 default_dict 包含非法词典项 %r，已忽略该项", name)
+                continue
+            cleaned = name.strip()
+            if cleaned not in names:
+                names.append(cleaned)
+        # 明确取消全部勾选（原本就是空列表）时保留空集合，由对局提示先选词典；
+        # 列表里全是非法项则视为误配，回退默认 CET4。
+        if v and not names:
+            logger.warning("Wordle 配置 default_dict 没有有效词典，已回退默认 CET4")
+            return list(DEFAULT_DICTS)
+        return names
 
     @field_validator("color_scheme", mode="before")
     @classmethod
